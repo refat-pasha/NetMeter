@@ -1,0 +1,753 @@
+using System.ComponentModel;
+using NetMeter.App.Controls;
+using NetMeter.App.Infrastructure;
+using NetMeter.Core.Formatting;
+using NetMeter.Core.History;
+using NetMeter.Core.Models;
+using NetMeter.Core.Monitoring;
+using NetMeter.Core.Networking;
+using NetMeter.Core.Settings;
+
+namespace NetMeter.App.Forms;
+
+public partial class MainForm : Form
+{
+    private readonly List<TrafficSample> _samples = [];
+    private readonly object _sampleGate = new();
+
+    private TrafficMonitor? _monitor;
+    private ITrafficHistoryStore? _historyStore;
+
+    private IReadOnlyList<InterfaceTraffic> _traffic = [];
+    private string _scopeId = TrafficSnapshot.TotalScopeId;
+    private TrafficRates _rates;
+
+    private double _peakDownload;
+    private double _peakUpload;
+
+    public MainForm()
+    {
+        InitializeComponent();
+        ApplyChrome();
+        ConfigureTopmostTimer();
+    }
+
+    /// <summary>The bands of the full view, hidden as a group in compact mode.</summary>
+    private Control[] _fullViewBands = [];
+
+    /// <summary>Where the window sat before it was minimised, so it can go back.</summary>
+    private Rectangle _restoreBounds;
+
+    /// <summary>The full view's MinimumSize, swapped out while the compact view is up.</summary>
+    private Size _fullViewMinimum;
+
+    // These mirror the designer's ClientSize, and exist so switching modes does not have to
+    // hard-code numbers that the designer also owns.
+    private const int FullWidth = 460;
+    private const int FullHeight = 584;
+    private const int CompactWidth = 132;
+    private const int CompactHeight = 28;
+
+    /// <summary>Where the user last dragged the compact readout to, if anywhere.</summary>
+    private Point? _compactPosition;
+
+    /// <summary>
+    /// Where the compact readout should appear, as set by the owner from saved settings.
+    /// </summary>
+    /// <remarks>
+    /// An always-on-top widget that reappears in the same spot every time it is minimised
+    /// is unusable: the user drags it somewhere clear, it goes away, and it comes back on
+    /// top of what they were doing. The position is remembered across restarts.
+    /// </remarks>
+    [DefaultValue(null)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Point? CompactPosition
+    {
+        get => _compactPosition;
+        set => _compactPosition = value;
+    }
+
+    /// <summary>Whether the window is currently showing the compact readout.</summary>
+    public bool IsCompact { get; private set; }
+
+    /// <summary>Seconds of history currently in the rolling buffer.</summary>
+    public int SampleCount
+    {
+        get
+        {
+            lock (_sampleGate)
+            {
+                return _samples.Count;
+            }
+        }
+    }
+
+    /// <summary>Wires the form to a running monitor.</summary>
+    public void Attach(TrafficMonitor monitor, ITrafficHistoryStore historyStore)
+    {
+        ArgumentNullException.ThrowIfNull(monitor);
+        ArgumentNullException.ThrowIfNull(historyStore);
+
+        _monitor = monitor;
+        _historyStore = historyStore;
+        _scopeId = monitor.Settings.SelectedInterfaceId ?? TrafficSnapshot.TotalScopeId;
+
+        // The picker needs the real adapter list, which the monitor already read on startup.
+        interfacePicker.SetInterfaces(monitor.GetKnownInterfaces(), monitor.Settings.SelectedInterfaceId);
+
+        _traffic = monitor.GetLatest();
+        RenderAll();
+
+        monitor.Sampled += OnSampled;
+        monitor.QuotaExceeded += OnQuotaExceeded;
+    }
+
+    /// <summary>Detaches from the monitor so its background loop stops updating a closing form.</summary>
+    public void Detach()
+    {
+        if (_monitor is not null)
+        {
+            _monitor.Sampled -= OnSampled;
+            _monitor.QuotaExceeded -= OnQuotaExceeded;
+            _monitor = null;
+        }
+    }
+
+    /// <summary>Shows the window and brings it to the front, restoring from the tray.</summary>
+    public void ShowAndRaise()
+    {
+        // Asking for the app means asking for the whole app. Coming back from the tray
+        // while still compact would look like the window failed to open.
+        ExitCompactMode();
+
+        Show();
+        WindowState = FormWindowState.Normal;
+
+        NativeMethods.ForceToForeground(this);
+        BringToFront();
+        Focus();
+    }
+
+    /// <summary>Raised when the user picks a different connection.</summary>
+    public event EventHandler<string>? ScopeChanged;
+
+    /// <summary>Raised when the user asks for the settings window.</summary>
+    public event EventHandler? SettingsRequested;
+
+    /// <summary>
+    /// Right-click menu for the compact readout.
+    /// </summary>
+    /// <remarks>
+    /// The compact view is two numbers with no buttons of its own, so without this there
+    /// would be no way back to the full window, or out of the app, except via the tray icon.
+    /// </remarks>
+    [DefaultValue(null)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public ContextMenuStrip? CompactMenu
+    {
+        get => _compactMenu;
+        set
+        {
+            _compactMenu = value;
+
+            if (_compactMenu is not null)
+            {
+                compactMeter.ContextMenuStrip = _compactMenu;
+            }
+        }
+    }
+
+    private ContextMenuStrip? _compactMenu;
+
+    private NetMeterSettings Settings => _monitor?.Settings ?? new NetMeterSettings();
+
+    private void ApplyChrome()
+    {
+        Padding = new Padding(1);
+
+        foreach (Control control in new Control[]
+                 {
+                     headerBar, connectionHost, dialHost, reportHost, graphHost, statusStrip,
+                     appTitle, appSubtitle, graphCaption, graphScaleLabel,
+                 })
+        {
+            control.MouseDown += OnChromeMouseDown;
+        }
+
+        downloadDial.MouseDown += OnChromeMouseDown;
+        uploadDial.MouseDown += OnChromeMouseDown;
+        trafficGraph.MouseDown += OnChromeMouseDown;
+
+        // The compact readout raises this from its own strip and its own double-click.
+        compactMeter.RestoreRequested += OnCompactRestoreRequested;
+        compactMeter.DragStarted += OnCompactDragStarted;
+        compactMeter.DragMoved += OnCompactDragMoved;
+        compactMeter.DragEnded += OnCompactDragEnded;
+
+        // Every band of the full view, so compact mode can swap them out wholesale.
+        _fullViewBands =
+        [
+            headerBar, connectionHost, dialHost, reportHost, graphHost, statusStrip,
+        ];
+
+        // Prime the dials so they never show an empty arc before the first sample lands.
+        downloadDial.Direction = Infrastructure.TrafficDirection.Download;
+        uploadDial.Direction = Infrastructure.TrafficDirection.Upload;
+    }
+
+    private void OnChromeMouseDown(object? sender, MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left)
+        {
+            NativeMethods.DragWindow(this);
+        }
+    }
+
+    private void OnSampled(object? sender, TrafficTick tick)
+    {
+        if (IsDisposed || !IsHandleCreated)
+        {
+            return;
+        }
+
+        if (InvokeRequired)
+        {
+            try
+            {
+                BeginInvoke(new Action(() => OnSampled(sender, tick)));
+            }
+            catch (InvalidOperationException)
+            {
+                // The form is closing; the next sample will simply be ignored.
+            }
+
+            return;
+        }
+
+        _traffic = tick.PerInterface;
+        _scopeId = tick.ScopeId;
+        _rates = tick.Rates;
+
+        // The adapter list can change as cards come and go, so re-feed the picker. It only
+        // raises its own event when the selection genuinely differs.
+        interfacePicker.SetInterfaces(_monitor?.GetKnownInterfaces() ?? [], ResolveSelectedId());
+
+        AppendSample(tick.Rates);
+        RenderAll();
+    }
+
+    private void OnQuotaExceeded(object? sender, QuotaAlert alert)
+    {
+        if (IsDisposed || !IsHandleCreated)
+        {
+            return;
+        }
+
+        if (InvokeRequired)
+        {
+            BeginInvoke(new Action(() => OnQuotaExceeded(sender, alert)));
+            return;
+        }
+
+        var period = alert.Period == QuotaPeriod.Daily ? "today" : "this month";
+
+        MessageBox.Show(
+            this,
+            $"You have downloaded {ByteFormatter.Format(alert.BytesReceived)} {period}, "
+            + $"which passes the {ByteFormatter.Format(alert.QuotaBytes)} limit you set.\n\n"
+            + "Raise or disable the limit in Settings.",
+            "Net Meter",
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Information);
+    }
+
+    private string? ResolveSelectedId() =>
+        _scopeId == TrafficSnapshot.TotalScopeId ? null : _scopeId;
+
+    private void AppendSample(TrafficRates rates)
+    {
+        lock (_sampleGate)
+        {
+            _samples.Add(new TrafficSample(rates.BytesReceivedPerSecond, rates.BytesSentPerSecond));
+
+            _peakDownload = Math.Max(_peakDownload, rates.BytesReceivedPerSecond);
+            _peakUpload = Math.Max(_peakUpload, rates.BytesSentPerSecond);
+
+            var window = Math.Max(1, Settings.GraphWindowSeconds);
+            var interval = Math.Max(250, Settings.PollIntervalMs);
+            var maxSamples = Math.Max(2, window * 1000 / interval);
+
+            while (_samples.Count > maxSamples)
+            {
+                _samples.RemoveAt(0);
+            }
+        }
+    }
+
+    private void RenderAll()
+    {
+        RenderPicker();
+        RenderDials();
+        RenderGraph();
+        RenderReport();
+        RenderStatus();
+        RenderCompact();
+    }
+
+    /// <summary>
+    /// Updates the compact readout. It shows the same rates as the dials, so it stays
+    /// correct while it is hidden — no repaint cost when it is not on screen.
+    /// </summary>
+    private void RenderCompact()
+    {
+        var (rates, label) = ResolveScope();
+
+        compactMeter.DownloadBytesPerSecond = rates.BytesReceivedPerSecond;
+        compactMeter.UploadBytesPerSecond = rates.BytesSentPerSecond;
+
+        // The aggregate view has no single connection worth naming, so it stays blank
+        // rather than claiming "All connections" on a two-line readout.
+        compactMeter.Caption = _scopeId == TrafficSnapshot.TotalScopeId ? string.Empty : label;
+    }
+
+    private void RenderPicker()
+    {
+        // Kept separate from OnSampled so a re-render does not feed the list again.
+        interfacePicker.SetInterfaces(_monitor?.GetKnownInterfaces() ?? [], ResolveSelectedId());
+    }
+
+    private void RenderDials()
+    {
+        var (rates, label) = ResolveScope();
+
+        downloadDial.BytesPerSecond = rates.BytesReceivedPerSecond;
+        uploadDial.BytesPerSecond = rates.BytesSentPerSecond;
+        downloadDial.PeakBytesPerSecond = _peakDownload;
+        uploadDial.PeakBytesPerSecond = _peakUpload;
+        downloadDial.Caption = "Download";
+        uploadDial.Caption = "Upload";
+
+        var speed = ResolveLinkSpeed();
+        downloadDial.SubCaption = speed;
+        uploadDial.SubCaption = speed;
+    }
+
+    private string ResolveLinkSpeed()
+    {
+        var reading = _traffic.FirstOrDefault(traffic =>
+            string.Equals(traffic.Interface.Id, _scopeId, StringComparison.OrdinalIgnoreCase));
+
+        var bits = reading?.Interface.LinkSpeedBitsPerSecond ?? 0;
+
+        return bits > 0
+            ? $"{bits / 1_000_000} Mbps link"
+            : string.Empty;
+    }
+
+    private (TrafficRates Rates, string Label) ResolveScope()
+    {
+        // A named interface always wins, so the dials follow the picker.
+        if (!string.IsNullOrEmpty(_scopeId) && _scopeId != TrafficSnapshot.TotalScopeId)
+        {
+            var match = _traffic.FirstOrDefault(traffic =>
+                string.Equals(traffic.Interface.Id, _scopeId, StringComparison.OrdinalIgnoreCase));
+
+            if (match is not null)
+            {
+                return (match.Rates, match.Interface.Name);
+            }
+        }
+
+        return (_rates, TrafficSnapshot.TotalScopeName);
+    }
+
+    private void RenderGraph()
+    {
+        lock (_sampleGate)
+        {
+            trafficGraph.Samples = _samples.ToList();
+        }
+
+        trafficGraph.EmptyMessage = _samples.Count < 2
+            ? "Collecting traffic…"
+            : "No traffic in this window";
+
+        var peak = Math.Max(_peakDownload, _peakUpload);
+        graphScaleLabel.Text = $"scale {Core.Formatting.ByteFormatter.FormatRate(trafficGraph.AxisScale, 0)}";
+        _ = peak;
+    }
+
+    private void RenderReport()
+    {
+        var downloadedToday = 0L;
+        var uploadedToday = 0L;
+
+        if (_historyStore is not null)
+        {
+            try
+            {
+                var startOfDay = new DateTimeOffset(DateTimeOffset.UtcNow.UtcDateTime.Date, TimeSpan.Zero);
+                var totalsTask = _historyStore.GetTotalsAsync(_scopeId, startOfDay, DateTimeOffset.UtcNow);
+                totalsTask.Wait(TimeSpan.FromMilliseconds(400));
+
+                if (totalsTask.IsCompletedSuccessfully)
+                {
+                    downloadedToday = totalsTask.Result.BytesReceived;
+                    uploadedToday = totalsTask.Result.BytesSent;
+                }
+            }
+            catch (Exception failure)
+            {
+                AppLog.Warn($"Could not read today's totals: {failure.Message}");
+            }
+        }
+
+        statDownloaded.Value = ByteFormatter.Format(downloadedToday);
+        statUploaded.Value = ByteFormatter.Format(uploadedToday);
+        statPeak.Value = ByteFormatter.FormatRate(Math.Max(_peakDownload, _peakUpload), 1);
+
+        var peak = Math.Max(_peakDownload, _peakUpload);
+        statDownloaded.Detail = _peakDownload > 0 ? $"peak {ByteFormatter.FormatRate(_peakDownload, 0)}" : string.Empty;
+        statUploaded.Detail = _peakUpload > 0 ? $"peak {ByteFormatter.FormatRate(_peakUpload, 0)}" : string.Empty;
+        statPeak.Detail = peak > 0 ? _peakDownload >= _peakUpload ? "download" : "upload" : string.Empty;
+    }
+
+    private void RenderStatus()
+    {
+        var (rates, _) = ResolveScope();
+        var quiet = rates.IsIdle;
+
+        statusDot.BackColor = quiet ? Theme.TextDisabled : Theme.Download;
+        statusLabel.Text = quiet ? "Idle" : "Live";
+        statusLabel.ForeColor = quiet ? Theme.TextSecondary : Theme.Download;
+        updatedLabel.Text = $"Sampled {RelativeTimeFormatter.From(DateTimeOffset.UtcNow)}";
+    }
+
+    private void OnInterfaceSelected(object? sender, string scopeId)
+    {
+        _scopeId = scopeId;
+        ResetWindow();
+
+        if (_monitor is not null)
+        {
+            _monitor.Settings.SelectedInterfaceId = scopeId == TrafficSnapshot.TotalScopeId ? null : scopeId;
+        }
+
+        RenderAll();
+
+        ScopeChanged?.Invoke(this, scopeId);
+    }
+
+    private void ResetWindow()
+    {
+        lock (_sampleGate)
+        {
+            _samples.Clear();
+            _peakDownload = 0;
+            _peakUpload = 0;
+        }
+
+        RenderAll();
+    }
+
+    private void OnSampleClick(object? sender, EventArgs e)
+    {
+        if (_monitor is null)
+        {
+            return;
+        }
+
+        _ = _monitor.SampleOnceAsync();
+    }
+
+    private void OnSettingsClick(object? sender, EventArgs e)
+    {
+        SettingsRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Shrinks the window to the compact readout and parks it against the right-hand edge of
+    /// the working area.
+    /// </summary>
+    /// <remarks>
+    /// The window is not hidden. A minimised app that leaves nothing on screen has to be
+    /// found again from the tray, which defeats the purpose of watching a speed: the point
+    /// of this mode is a couple of numbers that stay visible without stealing focus.
+    /// </remarks>
+    public void EnterCompactMode()
+    {
+        if (IsCompact)
+        {
+            return;
+        }
+
+        // Save the full-view position once. After a restore, Bounds already equals the saved
+        // value, so re-entering compact must not overwrite it with the compact size.
+        if (_restoreBounds.IsEmpty || Bounds != _restoreBounds)
+        {
+            _restoreBounds = Bounds;
+        }
+
+        foreach (var band in _fullViewBands)
+        {
+            band.Visible = false;
+        }
+
+        compactHost.Visible = true;
+
+        IsCompact = true;
+
+        // Stay above whatever the user switches to. A minimised window that sinks behind
+        // the full-screen app you just opened is not a readout, it is clutter — the whole
+        // reason to have this mode is that the rates stay visible while you work.
+        TopMost = true;
+        RaiseCompactToTop();
+        _topmostTimer.Start();
+
+        // Compact mode has no MinimumSize to honour: the full view's minimum is larger than
+        // the whole compact window, and leaving it in place would clamp the resize away.
+        // The new minimum must be set BEFORE the resize, not from the current Size — which
+        // at this point is still the full-view size, and would clamp the shrink to itself.
+        _fullViewMinimum = MinimumSize;
+        MinimumSize = new Size(Theme.Px(CompactWidth), Theme.Px(CompactHeight));
+
+        // Setting Location here must not overwrite the remembered spot with the one the
+        // code just chose, so tracking is paused around the resize.
+        _suppressPositionTracking = true;
+
+        try
+        {
+            Size = new Size(Theme.Px(CompactWidth), Theme.Px(CompactHeight));
+            Location = ResolveCompactPosition();
+        }
+        finally
+        {
+            _suppressPositionTracking = false;
+        }
+
+        RenderCompact();
+    }
+
+    /// <summary>
+    /// Where to put the compact readout: wherever the user last dragged it, or the
+    /// right-hand edge of the working area the first time.
+    /// </summary>
+    private Point ResolveCompactPosition()
+    {
+        var area = Screen.FromControl(this).WorkingArea;
+
+        if (_compactPosition is not { } saved)
+        {
+            return DefaultCompactPosition(area);
+        }
+
+        // The remembered spot is clamped rather than trusted outright: the user may have
+        // unplugged the monitor the widget was on, and restoring an off-screen position
+        // would lose the window completely.
+        return ClampToWorkingArea(saved, area);
+    }
+
+    /// <summary>The first-run position: bottom right, just above the taskbar.</summary>
+    private Point DefaultCompactPosition(Rectangle area) => new(
+        area.Right - Width - Theme.Px(12),
+        area.Bottom - Height - Theme.Px(12));
+
+    /// <summary>Keeps the whole window inside the working area.</summary>
+    private Point ClampToWorkingArea(Point wanted, Rectangle area)
+    {
+        var left = Math.Clamp(wanted.X, area.Left, Math.Max(area.Left, area.Right - Width));
+        var top = Math.Clamp(wanted.Y, area.Top, Math.Max(area.Top, area.Bottom - Height));
+
+        return new Point(left, top);
+    }
+
+    /// <summary>
+    /// Remembers where the user put the widget, as soon as they move it.
+    /// </summary>
+    /// <remarks>
+    /// Captured on move rather than on restore, so a crash while the widget is up does not
+    /// lose the position.
+    /// </remarks>
+    protected override void OnMove(EventArgs e)
+    {
+        base.OnMove(e);
+
+        if (IsCompact && !_suppressPositionTracking)
+        {
+            _compactPosition = Location;
+        }
+    }
+
+    private bool _suppressPositionTracking;
+
+    /// <summary>
+    /// Keeps the compact readout at the head of the topmost band, and out of the way of
+    /// full-screen video, while it is on screen.
+    /// </summary>
+    /// <remarks>
+    /// A fullscreen video player becomes topmost itself and, being activated more recently,
+    /// lands above a widget that set the flag earlier. Polling for that is what keeps the
+    /// rates readable. The interval is short because the thing being waited on is a person
+    /// pressing full-screen and expecting the readout to get out of the way at once; at two
+    /// seconds it lingered over the opening of a film, which is exactly when it is most
+    /// annoying. The check itself is two cheap Win32 calls, so the cost is negligible
+    /// even in compact mode, and the timer does not run at all otherwise.
+    /// </remarks>
+    private readonly System.Windows.Forms.Timer _topmostTimer = new() { Interval = 300 };
+
+    private void ConfigureTopmostTimer()
+    {
+        _topmostTimer.Tick += (_, _) => RaiseCompactToTop();
+    }
+
+    private void RaiseCompactToTop()
+    {
+        if (!IsCompact || IsDisposed || !IsHandleCreated)
+        {
+            return;
+        }
+
+        if (NativeMethods.IsFullScreenPresentationShowing(this))
+        {
+            // Get out of the way of whatever is being watched. Coming back is handled
+            // below, so nothing is lost by hiding rather than covering the video.
+            if (!_hiddenForFullScreen)
+            {
+                _hiddenForFullScreen = true;
+                Hide();
+            }
+
+            return;
+        }
+
+        if (_hiddenForFullScreen)
+        {
+            _hiddenForFullScreen = false;
+
+            // Shown without activation: the user has not asked for this window, so taking
+            // focus from whatever they just came back to would be rude.
+            NativeMethods.ShowWithoutActivating(this);
+        }
+
+        NativeMethods.RaiseWithinTopmost(this);
+    }
+
+    private bool _hiddenForFullScreen;
+
+    /// <summary>Restores the full window from the compact readout.</summary>
+    public void ExitCompactMode()
+    {
+        if (!IsCompact)
+        {
+            return;
+        }
+
+        compactHost.Visible = false;
+
+        foreach (var band in _fullViewBands)
+        {
+            band.Visible = true;
+        }
+
+        IsCompact = false;
+
+        // The restore jumps back to where the full window was, so stop the move that
+        // causes from overwriting the remembered compact position.
+        _suppressPositionTracking = true;
+
+        // Always-on-top belongs to the compact readout only. A floating full dashboard
+        // would sit over everything the user is trying to do.
+        TopMost = false;
+        _topmostTimer.Stop();
+
+        MinimumSize = _fullViewMinimum;
+
+        if (_restoreBounds.IsEmpty)
+        {
+            Size = new Size(Theme.Px(FullWidth), Theme.Px(FullHeight));
+        }
+        else
+        {
+            Bounds = _restoreBounds;
+        }
+
+        _suppressPositionTracking = false;
+
+        RenderAll();
+    }
+
+    /// <summary>Switches between the full window and the compact readout.</summary>
+    public void ToggleCompactMode()
+    {
+        if (IsCompact)
+        {
+            ExitCompactMode();
+        }
+        else
+        {
+            EnterCompactMode();
+        }
+    }
+
+    private void OnMinimizeClick(object? sender, EventArgs e) => EnterCompactMode();
+
+    private void OnCompactRestoreRequested(object? sender, EventArgs e) => ExitCompactMode();
+
+    private void OnCompactDragStarted(object? sender, EventArgs e)
+    {
+        _compactDragOrigin = Location;
+        _compactDragging = true;
+    }
+
+    private void OnCompactDragMoved(Point delta)
+    {
+        if (!_compactDragging)
+        {
+            return;
+        }
+
+        // The bar is following the cursor, so its own coordinates shift as it moves; the
+        // drag is measured from where the window was when the drag began.
+        Location = new Point(
+            _compactDragOrigin.X + delta.X,
+            _compactDragOrigin.Y + delta.Y);
+    }
+
+    private void OnCompactDragEnded(object? sender, EventArgs e) => _compactDragging = false;
+
+    private Point _compactDragOrigin;
+    private bool _compactDragging;
+
+    private void OnCloseButtonClick(object? sender, EventArgs e)
+    {
+        Close();
+    }
+
+    private void OnStatusStripPaint(object? sender, PaintEventArgs e)
+    {
+        using var pen = new Pen(Theme.BorderSoft, 1f);
+        e.Graphics.DrawLine(pen, 0, 0, statusStrip.Width, 0);
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        // Closing with the X normally hides the window and keeps the monitor running,
+        // matching how a tray app is expected to behave.
+        if (_monitor is not null && Settings.MinimizeToTrayOnClose && e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            Hide();
+            return;
+        }
+
+        base.OnFormClosing(e);
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        Detach();
+        _topmostTimer.Stop();
+        _topmostTimer.Dispose();
+        base.OnFormClosed(e);
+    }
+}

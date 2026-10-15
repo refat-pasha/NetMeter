@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/NetMeter.App/NetMeter.App.csproj" />
+    <Project Path="src/NetMeter.Core/NetMeter.Core.csproj" />
+    <Project Path="src/NetMeter.Data/NetMeter.Data.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/NetMeter.App.Tests/NetMeter.App.Tests.csproj" />
+    <Project Path="tests/NetMeter.Core.Tests/NetMeter.Core.Tests.csproj" />
+  </Folder>
+</Solution>

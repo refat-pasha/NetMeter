@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+  <assemblyIdentity version="1.0.0.0" name="DiskMeter.app" />
+
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <!-- Windows 11 and 10 opt in to the modern common-controls theming. -->
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-46fd0b2c8f25}" />
+      <supportedOS Id="{4a2f28e3-53b9-4441-ba9c-d69d1a5a6f45}" />
+      <supportedOS Id="{1f676c76-80e1-4239-95bb-83d0f6d4c324}" />
+      <supportedOS Id="{e2011457-1546-43c5-a5fe-008deee3d3f0}" />
+      <supportedOS Id="{35138b9a-5d96-4fbd-8e2d-a2440225f93a}" />
+    </application>
+  </compatibility>
+
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <!-- Per-monitor DPI awareness comes from the ApplicationHighDpiMode project setting;
+         keeping it out of here avoids the WinForms WFO0003 warning.
+         longPathAware lets the SQLite database live somewhere deep under AppData. -->
+    <windowsSettings>
+      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+    </windowsSettings>
+  </application>
+</assembly>

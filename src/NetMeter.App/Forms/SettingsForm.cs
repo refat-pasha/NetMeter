@@ -1,0 +1,127 @@
+using NetMeter.App.Infrastructure;
+using NetMeter.Core.Settings;
+
+namespace NetMeter.App.Forms;
+
+public partial class SettingsForm : Form
+{
+    /// <summary>
+    /// The edited copy. The dialog never writes to the settings instance it was handed.
+    /// </summary>
+    /// <remarks>
+    /// Editing the live instance in place looks harmless but is not: the monitor reads
+    /// those same values while the dialog is open, so a value can be observed half-applied,
+    /// and Cancel has no clean way to abandon the edit. Working on a clone means
+    /// <see cref="Result"/> is only ever a complete, deliberate set of values.
+    /// </remarks>
+    private readonly NetMeterSettings _settings;
+
+    public SettingsForm(NetMeterSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+
+        _settings = settings.Clone();
+
+        InitializeComponent();
+        ApplyChrome();
+        Populate();
+    }
+
+    /// <summary>
+    /// The edited settings. Only meaningful once the dialog has closed with OK; after
+    /// Cancel these values were never applied to anything.
+    /// </summary>
+    public NetMeterSettings Result => _settings;
+
+    /// <summary>Raised when the user asks to start or stop the app at sign-in.</summary>
+    public event EventHandler<bool>? StartupPreferenceChanged;
+
+    /// <summary>Shows the window and brings it to the front when it is already open.</summary>
+    public void ShowAndRaise()
+    {
+        Show();
+        WindowState = FormWindowState.Normal;
+
+        NativeMethods.ForceToForeground(this);
+        BringToFront();
+        Focus();
+    }
+
+    private void ApplyChrome()
+    {
+        Padding = new Padding(1);
+
+        foreach (Control control in new Control[] { captionBar, host, footer })
+        {
+            control.MouseDown += OnChromeMouseDown;
+        }
+
+        SyncStartupCheckbox();
+    }
+
+    private void OnChromeMouseDown(object? sender, MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left)
+        {
+            NativeMethods.DragWindow(this);
+        }
+    }
+
+    private void Populate()
+    {
+        intervalNumeric.Value = _settings.PollIntervalMs;
+        windowNumeric.Value = _settings.GraphWindowSeconds;
+        retentionNumeric.Value = _settings.HistoryRetentionDays;
+
+        dailyQuotaNumeric.Value = ToMegabytes(_settings.DailyQuotaBytes);
+        monthlyQuotaNumeric.Value = ToMegabytes(_settings.MonthlyQuotaBytes);
+
+        notifyCheck.Checked = _settings.NotifyOnQuotaExceeded;
+        trayCheck.Checked = _settings.MinimizeToTrayOnClose;
+    }
+
+    private void SyncStartupCheckbox()
+    {
+        startupCheck.Checked = StartupManager.IsRegisteredForStartup();
+    }
+
+    private static decimal ToMegabytes(long bytes) =>
+        bytes <= 0 ? 0 : Math.Clamp((decimal)bytes / (1024 * 1024), 0, 1024 * 1024);
+
+    private static long FromMegabytes(decimal megabytes) =>
+        megabytes <= 0 ? 0 : (long)(megabytes * 1024 * 1024);
+
+    private void OnSaveClick(object? sender, EventArgs e)
+    {
+        _settings.PollIntervalMs = (int)intervalNumeric.Value;
+        _settings.GraphWindowSeconds = (int)windowNumeric.Value;
+        _settings.HistoryRetentionDays = (int)retentionNumeric.Value;
+        _settings.DailyQuotaBytes = FromMegabytes(dailyQuotaNumeric.Value);
+        _settings.MonthlyQuotaBytes = FromMegabytes(monthlyQuotaNumeric.Value);
+        _settings.NotifyOnQuotaExceeded = notifyCheck.Checked;
+        _settings.MinimizeToTrayOnClose = trayCheck.Checked;
+
+        var wantsStartup = startupCheck.Checked;
+        if (wantsStartup != StartupManager.IsRegisteredForStartup())
+        {
+            StartupPreferenceChanged?.Invoke(this, wantsStartup);
+        }
+
+        _settings.StartWithWindows = StartupManager.IsRegisteredForStartup();
+
+        DialogResult = DialogResult.OK;
+        Close();
+    }
+
+    private void OnCancelClick(object? sender, EventArgs e)
+    {
+        DialogResult = DialogResult.Cancel;
+        Close();
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        Dispose();
+        base.OnFormClosed(e);
+    }
+}
