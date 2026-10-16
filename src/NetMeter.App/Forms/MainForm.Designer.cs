@@ -250,7 +250,7 @@ public partial class MainForm : Form
         // statPeak
         //
         this.statPeak.Accent = Theme.Quota;
-        this.statPeak.Caption = "Peak";
+        this.statPeak.Caption = "Peak today";
         this.statPeak.Location = new Point(Theme.Px(306), Theme.Px(10));
         this.statPeak.Name = "statPeak";
         this.statPeak.Size = new Size(Theme.Px(138), Theme.Px(56));

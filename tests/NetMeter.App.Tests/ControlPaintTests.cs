@@ -1,4 +1,5 @@
 using NetMeter.App.Controls;
+using NetMeter.App.Infrastructure;
 using NetMeter.Core.Models;
 
 namespace NetMeter.App.Tests;
@@ -333,6 +334,45 @@ public class ControlPaintTests
 
             var selection = Assert.Single(selections);
             Assert.Equal("wifi0", selection);
+        });
+    }
+
+    [Theory]
+    [InlineData(1.00f)]
+    [InlineData(1.25f)]
+    [InlineData(1.50f)]
+    [InlineData(2.00f)]
+    public void StatBlock_lines_are_banded_inside_the_card(float scale)
+    {
+        // The fault this guards against throws nothing and clips nothing. The value band
+        // and the detail band overlapped, and the detail band ran off the bottom of the
+        // card, so the caption stopped reading as the caption of the figure under it - on
+        // the peak card the word "peak" was simply lost at normal size.
+        DisplayScale.At(scale, () =>
+        {
+            var caption = new Rectangle(0, Theme.Px(StatBlock.CaptionTop), 100, Theme.Px(StatBlock.CaptionHeight));
+            var value = new Rectangle(0, Theme.Px(StatBlock.ValueTop), 100, Theme.Px(StatBlock.ValueHeight));
+            var detail = new Rectangle(0, Theme.Px(StatBlock.DetailTop), 100, Theme.Px(StatBlock.DetailHeight));
+
+            var card = Theme.Px(StatBlock.PreferredHeight);
+
+            Assert.True(caption.Bottom <= value.Top, $"caption ends at {caption.Bottom}, value starts at {value.Top}.");
+            Assert.True(value.Bottom <= detail.Top, $"value ends at {value.Bottom}, detail starts at {detail.Top}.");
+            Assert.True(detail.Bottom <= card, $"detail ends at {detail.Bottom}, past the {card}px card.");
+
+            StaRunner.Run(() =>
+            {
+                using var block = new StatBlock
+                {
+                    Caption = "Peak today",
+                    Value = "11.0 KB/s",
+                    Detail = "fastest upload",
+                };
+
+                block.Size = new Size(Theme.Px(138), Theme.Px(StatBlock.PreferredHeight));
+
+                Paint(block);
+            });
         });
     }
 

@@ -377,9 +377,7 @@ public partial class MainForm : Form
             ? "Collecting traffic…"
             : "No traffic in this window";
 
-        var peak = Math.Max(_peakDownload, _peakUpload);
         graphScaleLabel.Text = $"scale {Core.Formatting.ByteFormatter.FormatRate(trafficGraph.AxisScale, 0)}";
-        _ = peak;
     }
 
     private void RenderReport()
@@ -409,13 +407,30 @@ public partial class MainForm : Form
 
         statDownloaded.Value = ByteFormatter.Format(downloadedToday);
         statUploaded.Value = ByteFormatter.Format(uploadedToday);
-        statPeak.Value = ByteFormatter.FormatRate(Math.Max(_peakDownload, _peakUpload), 1);
 
+        // Every rate on screen is formatted the same way. The peak figure was printed
+        // twice - once in a card's detail line with no decimals and once on the peak card
+        // with one - so the same number read as "1021 KB/s" in one place and "1020.9 KB/s"
+        // in the one next to it, which made both look like a mistake. One formatter, one
+        // set of decimals, and the unit still follows the magnitude: KB/s below a
+        // megabyte a second, MB/s above it.
         var peak = Math.Max(_peakDownload, _peakUpload);
-        statDownloaded.Detail = _peakDownload > 0 ? $"peak {ByteFormatter.FormatRate(_peakDownload, 0)}" : string.Empty;
-        statUploaded.Detail = _peakUpload > 0 ? $"peak {ByteFormatter.FormatRate(_peakUpload, 0)}" : string.Empty;
-        statPeak.Detail = peak > 0 ? _peakDownload >= _peakUpload ? "download" : "upload" : string.Empty;
+
+        statDownloaded.Detail = _peakDownload > 0 ? $"peak {ByteFormatter.FormatRate(_peakDownload, PeakDecimals)}" : string.Empty;
+        statUploaded.Detail = _peakUpload > 0 ? $"peak {ByteFormatter.FormatRate(_peakUpload, PeakDecimals)}" : string.Empty;
+
+        statPeak.Value = peak > 0 ? ByteFormatter.FormatRate(peak, PeakDecimals) : "—";
+
+        // "upload" on its own, under a number already labelled "peak", said nothing a
+        // reader could not also infer wrongly. These say which direction the figure came
+        // from and that it is the fastest of the two.
+        statPeak.Detail = peak > 0
+            ? _peakDownload >= _peakUpload ? "fastest download" : "fastest upload"
+            : string.Empty;
     }
+
+    /// <summary>Decimals used for every rate shown on the report cards.</summary>
+    private const int PeakDecimals = 1;
 
     private void RenderStatus()
     {

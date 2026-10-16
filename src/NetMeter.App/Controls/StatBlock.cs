@@ -87,26 +87,33 @@ public sealed class StatBlock : Control
             new Rectangle(Theme.Px(2), Theme.Px(12), Theme.Px(3), Height - Theme.Px(24)));
 
         var textLeft = Theme.Px(14);
+        var textWidth = Math.Max(0, Width - textLeft - Theme.Px(8));
 
-        using var captionFont = Theme.Font(7.5f);
+        using var captionFont = Theme.Font(8f);
         using var valueFont = new Font(Theme.SemiboldFontFamily, 14f, FontStyle.Regular, GraphicsUnit.Point);
         using var detailFont = Theme.Font(7.5f);
 
+        // The three lines get bands that do not overlap and that stay inside the card.
+        // Previously the value band and the detail band overlapped, and the detail band
+        // ran off the bottom of the card altogether, which left the small text looking
+        // detached from the figure above it. The caption was the first thing lost: on the
+        // peak card the eye read "1.0 MB/s" and "upload" and never registered the word
+        // "peak" that said what the number was.
         TextRenderer.DrawText(
             graphics,
             Caption.ToUpperInvariant(),
             captionFont,
-            new Rectangle(textLeft, Theme.Px(10), Width - textLeft - Theme.Px(8), Theme.Px(14)),
+            new Rectangle(textLeft, Theme.Px(CaptionTop), textWidth, Theme.Px(CaptionHeight)),
             Theme.TextSecondary,
-            TextFormatFlags.Left | TextFormatFlags.NoPadding);
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
         TextRenderer.DrawText(
             graphics,
             _value,
             valueFont,
-            new Rectangle(textLeft, Theme.Px(26), Width - textLeft - Theme.Px(8), Theme.Px(26)),
+            new Rectangle(textLeft, Theme.Px(ValueTop), textWidth, Theme.Px(ValueHeight)),
             Theme.TextPrimary,
-            TextFormatFlags.Left | TextFormatFlags.NoPadding);
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
         if (Detail.Length > 0)
         {
@@ -114,11 +121,33 @@ public sealed class StatBlock : Control
                 graphics,
                 Detail,
                 detailFont,
-                new Rectangle(textLeft, Theme.Px(45), Width - textLeft - Theme.Px(8), Theme.Px(14)),
+                new Rectangle(textLeft, Theme.Px(DetailTop), textWidth, Theme.Px(DetailHeight)),
                 Accent,
-                TextFormatFlags.Left | TextFormatFlags.NoPadding);
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
     }
+
+    /// <summary>Where each line sits inside the card, in design pixels.</summary>
+    /// <remarks>
+    /// These bands assume a card about 56 pixels tall and are laid out so that
+    /// <see cref="DetailTop"/> plus <see cref="DetailHeight"/> stays inside it. The value
+    /// line is the tallest, so it gets the room and the two small lines are sized to what
+    /// the caption font actually needs rather than to a round number.
+    /// <para>
+    /// They are visible to the test project because the fault they prevent is invisible:
+    /// bands that overlap do not throw, do not clip anything, and simply leave the caption
+    /// looking like it belongs to nothing.
+    /// </para>
+    /// </remarks>
+    internal const int CaptionTop = 8;
+    internal const int CaptionHeight = 12;
+    internal const int ValueTop = 22;
+    internal const int ValueHeight = 21;
+    internal const int DetailTop = 44;
+    internal const int DetailHeight = 11;
+
+    /// <summary>The card height these bands are laid out for, in design pixels.</summary>
+    internal const int PreferredHeight = 56;
 
     private static GraphicsPath CreateRoundedPath(Rectangle bounds, float radius)
     {
