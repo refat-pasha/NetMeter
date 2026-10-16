@@ -40,7 +40,8 @@ public sealed class TrafficMonitor : IAsyncDisposable
         INetworkInterfaceProbe probe,
         ISettingsStore settingsStore,
         ITrafficHistoryStore historyStore,
-        IClock? clock = null)
+        IClock? clock = null,
+        NetMeterSettings? settings = null)
     {
         _probe = probe ?? throw new ArgumentNullException(nameof(probe));
         _settingsStore = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
@@ -48,11 +49,17 @@ public sealed class TrafficMonitor : IAsyncDisposable
         _clock = clock ?? SystemClock.Instance;
         _calculator = new TrafficCalculator(_clock);
 
-        Settings = settingsStore.Load();
+        Settings = settings ?? settingsStore.Load();
         Settings.Normalize();
     }
 
     /// <summary>The settings currently in force. Replaced by <see cref="UpdateSettingsAsync"/>.</summary>
+    /// <remarks>
+    /// A caller that already holds a settings object should pass it to the constructor
+    /// rather than let the monitor load a second copy. Two copies means two sources of
+    /// truth: a change made through one is invisible to the other, and whichever is stale
+    /// is the one that gets written back to disk on the way out.
+    /// </remarks>
     public NetMeterSettings Settings { get; private set; }
 
     /// <summary>Whether the sampling loop is running.</summary>

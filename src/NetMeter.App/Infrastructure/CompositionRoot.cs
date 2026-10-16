@@ -12,7 +12,18 @@ namespace NetMeter.App.Infrastructure;
 /// </summary>
 internal sealed class CompositionRoot
 {
-    public required NetMeterSettings Settings { get; init; }
+    /// <summary>
+    /// The one settings object the whole app reads and writes.
+    /// </summary>
+    /// <remarks>
+    /// This is deliberately not a field. It used to be a second object loaded here, while
+    /// the monitor loaded its own copy, and the two drifted apart: the dialog applied
+    /// changes to the monitor's instance while the tray kept reading this one, and on the
+    /// way out <c>Shutdown</c> saved this stale instance over the top - so every setting
+    /// the user had just changed was quietly undone when the app closed. Delegating to the
+    /// monitor makes a second copy impossible.
+    /// </remarks>
+    public NetMeterSettings Settings => Monitor.Settings;
 
     public required ITrafficHistoryStore HistoryStore { get; init; }
 
@@ -44,10 +55,13 @@ internal sealed class CompositionRoot
         var context = TrafficDbContextFactory.Create(AppPaths.DatabaseFile);
         var historyStore = new TrafficHistoryStore(context);
 
+        // The reconciled instance is handed to the monitor rather than letting it load a
+        // second copy of its own, so there is exactly one settings object in the process.
         var monitor = new TrafficMonitor(
             networkProbe,
             settingsStore,
-            historyStore);
+            historyStore,
+            settings: settings);
 
         monitor.Faulted += (_, fault) =>
         {
@@ -56,7 +70,27 @@ internal sealed class CompositionRoot
 
         return new CompositionRoot
         {
-            Settings = settings,
+            HistoryStore = historyStore,
+            NetworkProbe = networkProbe,
+            Monitor = monitor,
+            SettingsStore = settingsStore,
+        };
+    }
+
+    /// <summary>Builds a graph over already-created parts, so tests can supply their own.</summary>
+    internal static CompositionRoot Create(
+        ITrafficHistoryStore historyStore,
+        NetworkInterfaceProbe networkProbe,
+        TrafficMonitor monitor,
+        JsonSettingsStore settingsStore)
+    {
+        ArgumentNullException.ThrowIfNull(historyStore);
+        ArgumentNullException.ThrowIfNull(networkProbe);
+        ArgumentNullException.ThrowIfNull(monitor);
+        ArgumentNullException.ThrowIfNull(settingsStore);
+
+        return new CompositionRoot
+        {
             HistoryStore = historyStore,
             NetworkProbe = networkProbe,
             Monitor = monitor,
