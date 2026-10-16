@@ -176,6 +176,7 @@ public partial class MainForm : Form
     private void ApplyChrome()
     {
         Padding = new Padding(1);
+        _fullViewPadding = Padding;
 
         foreach (Control control in new Control[]
                  {
@@ -624,9 +625,24 @@ public partial class MainForm : Form
     /// readout's height is what sets the radius.
     /// </para>
     /// </remarks>
+    /// <summary>
+    /// The form's one pixel padding, which compact mode removes and the full view restores.
+    /// </summary>
+    /// <remarks>
+    /// Captured from the form rather than hard-coded, so changing the padding for the
+    /// dashboard cannot leave the readout's frame behind.
+    /// </remarks>
+    private Padding _fullViewPadding = new(1);
+
     private void ApplyCompactShape()
     {
         Region? previous = Region;
+
+        // The form carries a one pixel padding so the full view reads as having an edge.
+        // In compact mode that padding is a frame of the window's own background all the
+        // way around the readout - a dark rectangle with the pill sitting inside it. The
+        // readout is the whole window here, so the padding goes.
+        Padding = IsCompact ? Padding.Empty : _fullViewPadding;
 
         if (IsCompact)
         {

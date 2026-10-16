@@ -212,6 +212,65 @@ public class CompactShapeTests
         });
     }
 
+    [Theory]
+    [InlineData(1.00f)]
+    [InlineData(1.25f)]
+    [InlineData(1.50f)]
+    [InlineData(2.00f)]
+    public void The_readout_fills_the_whole_compact_window(float scale)
+    {
+        // The form carries a one pixel padding so the full view has an edge. In compact mode
+        // that padding is a frame of the window's own background all the way round, which
+        // is a dark rectangle with the pill sitting inside it - the square the screenshot
+        // kept showing after the corners were rounded. The readout is the whole window
+        // here, so there is nothing for the padding to be an edge to.
+        DisplayScale.At(scale, () =>
+        {
+            StaRunner.Run(() =>
+            {
+                using var form = new Forms.MainForm();
+
+                // Shown, not merely created: a Dock.Fill child is not given a real size
+                // until the form has run a layout against an actual window.
+                form.Show();
+                form.PerformLayout();
+
+                Assert.Equal(new Padding(1), form.Padding);
+
+                form.EnterCompactMode();
+                form.PerformLayout();
+
+                Assert.Equal(Padding.Empty, form.Padding);
+
+                var meter = Descendants(form).OfType<CompactMeterControl>().Single();
+
+                Assert.Equal(form.ClientSize, new Size(meter.Width, meter.Height));
+                Assert.Equal(0, meter.Left);
+                Assert.Equal(0, meter.Top);
+
+                form.ExitCompactMode();
+                form.PerformLayout();
+
+                Assert.Equal(new Padding(1), form.Padding);
+
+                form.Hide();
+            });
+        });
+    }
+
+    private static IEnumerable<Control> Descendants(Control parent)
+    {
+        foreach (Control child in parent.Controls)
+        {
+            yield return child;
+
+            foreach (var grandchild in Descendants(child))
+            {
+                yield return grandchild;
+            }
+        }
+    }
+
     [Fact]
     public void A_rate_is_shortened_rather_than_run_off_the_end()
     {
