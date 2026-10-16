@@ -32,8 +32,6 @@ public sealed class CompactMeterControl : Control
 
     private double _downloadBytesPerSecond;
     private double _uploadBytesPerSecond;
-    private string _caption = string.Empty;
-
     private Point _pressScreen;
     private int _lastPressTicks;
     private bool _dragging;
@@ -100,31 +98,6 @@ public sealed class CompactMeterControl : Control
         set => Set(ref _uploadBytesPerSecond, value, 0.5d);
     }
 
-    /// <summary>
-    /// Optional line naming the connection, shown under the bar.
-    /// </summary>
-    /// <remarks>
-    /// Left empty when watching the aggregate of every adapter, where there is no single
-    /// name worth claiming as "the" connection.
-    /// </remarks>
-    [DefaultValue("")]
-    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public string Caption
-    {
-        get => _caption;
-        set
-        {
-            value ??= string.Empty;
-
-            if (value == _caption)
-            {
-                return;
-            }
-
-            _caption = value;
-            Invalidate();
-        }
-    }
 
     /// <summary>A point inside the download segment, for tests and hit-testing.</summary>
     public Point DownloadPoint => new(Width / 4, Height / 2);
@@ -273,12 +246,11 @@ public sealed class CompactMeterControl : Control
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
         graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
-        var captionHeight = _caption.Length > 0 ? Theme.Px(12) : 0;
-        var bar = new Rectangle(0, 0, Width, Height - captionHeight);
+        var bar = new Rectangle(0, 0, Width, Height);
 
         // The two segments are drawn as one fully-rounded bar with a seam down the middle,
         // so they read as a single object split in two rather than two separate chips.
-        using var outline = BarPath(bar);
+        using var outline = BuildBarPath(bar);
 
         using (var baseFill = new SolidBrush(Theme.Surface))
         {
@@ -297,17 +269,6 @@ public sealed class CompactMeterControl : Control
 
         DrawFace(graphics, _downloadBytesPerSecond, Theme.CompactDownload, 0, split, bar);
         DrawFace(graphics, _uploadBytesPerSecond, Theme.CompactUpload, split, Width - split, bar);
-
-        if (_caption.Length > 0)
-        {
-            Theme.DrawText(
-                graphics,
-                _caption,
-                Theme.CompactCaption,
-                new Rectangle(0, bar.Height, Width, captionHeight),
-                Theme.TextDisabled,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
-        }
     }
 
     /// <summary>
@@ -320,7 +281,7 @@ public sealed class CompactMeterControl : Control
     /// </remarks>
     private void DrawSegment(Graphics graphics, Rectangle segment, Rectangle bar, Color colour)
     {
-        using var clip = BarPath(bar);
+        using var clip = BuildBarPath(bar);
 
         graphics.SetClip(clip);
         using var tint = new SolidBrush(Color.FromArgb(78, colour));
@@ -328,8 +289,17 @@ public sealed class CompactMeterControl : Control
         graphics.ResetClip();
     }
 
-    /// <summary>The outline of the whole bar: a pill, rounded to half its height.</summary>
-    private GraphicsPath BarPath(Rectangle bar)
+    /// <summary>
+    /// The outline of the whole bar: a pill, rounded to half its height.
+    /// </summary>
+    /// <remarks>
+    /// Internal so the corner geometry can be asserted on. A pill whose corners are square
+    /// paints without complaint and looks wrong only at its actual size, which is exactly
+    /// the sort of fault no "did it construct" test will ever notice.
+    /// </remarks>
+    internal static GraphicsPath BarPathFor(Rectangle bar) => BuildBarPath(bar);
+
+    private static GraphicsPath BuildBarPath(Rectangle bar)
     {
         var radius = bar.Height / 2f;
         var diameter = radius * 2f;
@@ -349,21 +319,27 @@ public sealed class CompactMeterControl : Control
     /// One half of the bar: a single rate, in that direction's colour, centred.
     /// </summary>
     /// <remarks>
-    /// No caption. At this size a word like "upload" costs about as much room as the number
-    /// it labels, and the two colours already make the meaning obvious.
+    /// The text is inset from the segment's edges because the bar is a pill. At the height
+    /// of a line of text the corner has already curved inward, so a glyph that starts at
+    /// the very edge is sliced by the curve and reads as a different character - "2.65 KB/s"
+    /// came out as "?65 KB/s". Both the drawn rectangle and the width offered to the fitter
+    /// use the same inset, so fitting and drawing cannot disagree.
     /// </remarks>
     private void DrawFace(Graphics graphics, double bytesPerSecond, Color colour, int x, int width, Rectangle bar)
     {
         const TextFormatFlags Centred =
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding;
 
-        var (text, font) = FitRate(bytesPerSecond, width - Theme.Px(3));
+        var inset = Theme.Px(4);
+        var usable = Math.Max(Theme.Px(8), width - (inset * 2));
+
+        var (text, font) = FitRate(bytesPerSecond, usable);
 
         Theme.DrawText(
             graphics,
             text,
             font,
-            new Rectangle(x, bar.Top, width, bar.Height),
+            new Rectangle(x + inset, bar.Top, usable, bar.Height),
             colour,
             Centred);
     }
@@ -376,6 +352,10 @@ public sealed class CompactMeterControl : Control
     /// dropping a decimal is better than letting it clip: a cut-off number reads as a
     /// different, wrong speed, while "92 KB/s" is merely less precise.
     /// </remarks>
+    /// <summary>Exposed so the fitting rules can be asserted without painting.</summary>
+    internal static (string Text, Font Font) FitRateFor(double bytesPerSecond, int available)
+        => FitRate(bytesPerSecond, available);
+
     private static (string Text, Font Font) FitRate(double bytesPerSecond, int available)
     {
         const TextFormatFlags Centred =
@@ -400,6 +380,13 @@ public sealed class CompactMeterControl : Control
             }
         }
 
-        return (ByteFormatter.FormatRate(bytesPerSecond, 0), Theme.CompactValueTiny);
+        // Nothing on the ladder fits, so shorten the unit rather than return something
+        // unmeasured. Returning the last candidate unchecked was how a rate ended up
+        // running off the end of its own segment.
+        var shortest = ByteFormatter.FormatRate(bytesPerSecond, 0).Replace("/s", string.Empty, StringComparison.Ordinal);
+
+        return Theme.MeasureText(shortest, Theme.CompactValueTiny, Centred).Width <= available
+            ? (shortest, Theme.CompactValueTiny)
+            : (ByteFormatter.FormatRate(bytesPerSecond, 0), Theme.CompactValueTiny);
     }
 }

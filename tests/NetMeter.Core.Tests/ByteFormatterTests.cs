@@ -84,4 +84,43 @@ public class ByteFormatterTests
     {
         Assert.Equal("n/a", ByteFormatter.FormatPercent(double.NaN));
     }
+
+    [Theory]
+    [InlineData(1e18)]
+    [InlineData(1e24)]
+    [InlineData(1e30)]
+    [InlineData(double.MaxValue / 4d)]
+    public void Format_never_produces_a_number_too_long_to_display(double bytes)
+    {
+        // The unit list runs out at the largest prefix, so a corrupt counter leaves the
+        // value still astronomically larger than its unit. Rendering it as an integer
+        // printed every digit - a 300-character number that no layout can hold and that
+        // tells nobody anything.
+        var text = ByteFormatter.Format(bytes, 1);
+
+        Assert.True(
+            text.Length <= 16,
+            $"Format({bytes:G4}) produced a {text.Length}-character string: '{text}'");
+    }
+
+    [Theory]
+    [InlineData(1e24)]
+    [InlineData(1e30)]
+    [InlineData(double.MaxValue / 4d)]
+    public void Format_writes_an_unrepresentable_magnitude_in_exponent_form(double bytes)
+    {
+        // Only once the largest unit cannot express the value in a readable handful of
+        // digits. A terabyte per second still reads perfectly well as "888.2 PB".
+        Assert.Contains("E+", ByteFormatter.Format(bytes, 1), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Format_keeps_ordinary_values_exactly_as_before()
+    {
+        // The exponent form is only for values no unit can express; anything a real
+        // connection reports must be unaffected.
+        Assert.Equal("1.5 KB", ByteFormatter.Format(1536d, 1));
+        Assert.Equal("1.0 MB/s", ByteFormatter.FormatRate(1_048_576d, 1));
+        Assert.Equal("0 B/s", ByteFormatter.FormatRate(0d, 1));
+    }
 }

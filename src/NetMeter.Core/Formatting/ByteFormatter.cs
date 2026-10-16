@@ -54,6 +54,16 @@ public static class ByteFormatter
             rounded = decimals <= 0 ? Math.Round(value) : Math.Round(value, decimals);
         }
 
+        // The unit list runs out at the largest prefix, so a corrupt or absurd counter leaves
+        // the value still far larger than its unit can express. Rendering that as an
+        // integer prints every digit - a 300-character number, which no layout can hold
+        // and which says nothing - so past a certain size it is written in exponent form.
+        if (rounded >= 1e6)
+        {
+            return rounded.ToString("0.###E+0", CultureInfo.InvariantCulture)
+                + " " + Units[unitIndex];
+        }
+
         return unitIndex == 0
             ? $"{value.ToString("0", CultureInfo.InvariantCulture)} {Units[unitIndex]}"
             : $"{rounded.ToString("F" + decimals, CultureInfo.InvariantCulture)} {Units[unitIndex]}";

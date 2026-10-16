@@ -311,14 +311,15 @@ public partial class MainForm : Form
     /// </summary>
     private void RenderCompact()
     {
-        var (rates, label) = ResolveScope();
+        var (rates, _) = ResolveScope();
 
         compactMeter.DownloadBytesPerSecond = rates.BytesReceivedPerSecond;
         compactMeter.UploadBytesPerSecond = rates.BytesSentPerSecond;
 
-        // The aggregate view has no single connection worth naming, so it stays blank
-        // rather than claiming "All connections" on a two-line readout.
-        compactMeter.Caption = _scopeId == TrafficSnapshot.TotalScopeId ? string.Empty : label;
+        // No connection name. The compact readout carries the two rates and nothing else:
+        // naming the adapter cost a line of height that the bar needed, and left the
+        // corners of what should be a pill square. The full window says which adapter it
+        // is watching, and switching there switches the pill too.
     }
 
     private void RenderPicker()
