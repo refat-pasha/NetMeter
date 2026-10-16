@@ -3,6 +3,10 @@ bin/
 obj/
 publish/
 
+# The standalone exe, ~50 MB of bundled runtime. Built by build\Publish-Standalone.ps1;
+# a binary that size has no business in the history.
+dist/
+
 # IDE
 .vs/
 .idea/

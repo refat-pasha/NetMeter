@@ -25,6 +25,35 @@ NetMeter.exe --quiet
 
 Or start straight into the compact readout with `--compact`.
 
+### Building a standalone exe
+
+```powershell
+.\build\Publish-Standalone.ps1
+```
+
+This writes **`dist\NetMeter.exe`** — one file, about 50 MB, carrying its own .NET runtime.
+Copy it anywhere on 64-bit Windows and run it. Nothing needs installing: no runtime, no
+SDK, no redistributable.
+
+That is deliberately *not* what `dotnet publish` gives you by default. The default build
+needs the matching .NET runtime already present and leaves a folder of assemblies behind,
+which is not something you can drop into a Downloads folder and double-click.
+
+If the target machine already has the .NET desktop runtime, a plain `dotnet publish` gives
+a much smaller exe that depends on it instead of carrying it.
+
+The script is a build script rather than a publish profile on purpose. The runtime
+identifier has to be passed as a *global* property so MSBuild flows it to the referenced
+data project; without that, EF Core restores architecture-neutral SQLite assets and the
+native `e_sqlite3.dll` goes missing from the bundle.
+
+Two things are left off on purpose. **Trimming** breaks WinForms, which resolves types
+reflectively in ways the trimmer cannot see. **ReadyToRun** would grow the file by roughly a
+third to save startup time nobody would notice on something that lives in the tray.
+
+Settings and history live in `%APPDATA%\NetMeter`, so a copied exe shares them with any
+other copy of the app.
+
 ## What it does
 
 | Feature | Behaviour |

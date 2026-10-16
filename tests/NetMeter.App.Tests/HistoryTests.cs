@@ -208,7 +208,7 @@ public class HistoryTests
             form.Show();
             form.PerformLayout();
 
-            Pump(form);
+            Pump(form, () => store.LastScope is not null);
             form.Hide();
 
             Assert.Equal("wifi0", store.LastScope);
@@ -231,7 +231,7 @@ public class HistoryTests
             using var form = new Forms.HistoryForm(store, () => "all", () => now, () => 90);
             form.Show();
             form.PerformLayout();
-            Pump(form);
+            Pump(form, () => store.LastFrom is not null);
             form.Hide();
 
             Assert.NotNull(store.LastFrom);
@@ -251,7 +251,7 @@ public class HistoryTests
             using var form = new Forms.HistoryForm(store, () => "all", () => DateTimeOffset.UtcNow, () => 30);
             form.Show();
             form.PerformLayout();
-            Pump(form);
+            Pump(form, () => store.Attempts > 0);
             form.Hide();
 
             // A read failure must not take the app down or leave the window unusable.
@@ -349,7 +349,7 @@ public class HistoryTests
 
             using var form = new Forms.HistoryForm(store, () => "all", () => now, () => 90);
             form.Show();
-            Pump(form);
+            Pump(form, () => ChartOf(form).Days.Count > 0);
             form.Hide();
 
             var chart = Find<UsageChartControl>(form, "usageChart");
@@ -385,7 +385,7 @@ public class HistoryTests
 
             using var form = new Forms.HistoryForm(store, () => "all", () => now, () => 90);
             form.Show();
-            Pump(form);
+            Pump(form, () => Find<StatBlock>(form, "DownloadedCard").Value.Length > 0);
             form.Hide();
 
             var summary = Find<Panel>(form, "summaryBar");
@@ -417,7 +417,7 @@ public class HistoryTests
                 store, () => TrafficSnapshot.TotalScopeId, () => now, () => 90);
 
             total.Show();
-            Pump(total);
+            Pump(total, () => Find<StatBlock>(total, "DownloadedCard").Value.Length > 0);
             total.Hide();
 
             var footer = (Label)total.Controls["footer"]!;
@@ -428,7 +428,7 @@ public class HistoryTests
             using var named = new Forms.HistoryForm(store, () => "wifi0", () => now, () => 90);
 
             named.Show();
-            Pump(named);
+            Pump(named, () => Find<StatBlock>(named, "DownloadedCard").Value.Length > 0);
             named.Hide();
 
             Assert.Contains("wifi0", ((Label)named.Controls["footer"]!).Text, StringComparison.Ordinal);
@@ -446,7 +446,7 @@ public class HistoryTests
                 store, () => "all", () => new DateTimeOffset(2026, 10, 30, 0, 0, 0, TimeSpan.Zero), () => 90);
 
             form.Show();
-            Pump(form);
+            Pump(form, () => ChartOf(form).Days.Count > 0);
             form.Hide();
 
             var chart = Find<UsageChartControl>(form, "usageChart");
@@ -611,17 +611,47 @@ public class HistoryTests
         return null;
     }
 
-    /// <summary>Let any pending background read and its UI callback complete.</summary>
-    private static void Pump(Form form)
+    /// <summary>The chart the window is currently showing.</summary>
+    private static UsageChartControl ChartOf(Form form) =>
+        Find<UsageChartControl>(form, "usageChart");
+
+    /// <summary>
+    /// Pumps messages until <paramref name="until"/> is true, or the window is closed.
+    /// </summary>
+    /// <remarks>
+    /// The window reads its data on a background thread and posts the result back through
+    /// BeginInvoke, so a test that asserts on what it read has to wait for that round trip.
+    /// A fixed sleep is the wrong tool: it is either too short when the rest of the suite is
+    /// competing for the CPU, or a needless two seconds when it is not. Waiting for the
+    /// condition itself is both faster and reliable.
+    /// </remarks>
+    private static void Pump(Form form, Func<bool> until, int timeoutMs = 10_000)
     {
-        for (var i = 0; i < 40; i++)
+        _ = form.Handle;
+
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+
+        while (DateTime.UtcNow < deadline)
         {
             Application.DoEvents();
-            Thread.Sleep(50);
+
+            if (until())
+            {
+                // Let anything queued behind the callback - a repaint, a layout - run too.
+                Application.DoEvents();
+                return;
+            }
+
+            Thread.Sleep(20);
         }
 
-        _ = form.Handle;
         Application.DoEvents();
+
+        if (!until())
+        {
+            throw new TimeoutException(
+                $"{form.GetType().Name} never reached the expected state within {timeoutMs}ms.");
+        }
     }
 
     /// <summary>A store that answers from memory, so the window can be driven without SQLite.</summary>
@@ -632,6 +662,9 @@ public class HistoryTests
         public TrafficTotals Totals { get; init; } = TrafficTotals.Empty;
 
         public bool Throw { get; init; }
+
+        /// <summary>How many times the window asked for data, successful or not.</summary>
+        public int Attempts { get; private set; }
 
         public string? LastScope { get; private set; }
 
@@ -664,6 +697,8 @@ public class HistoryTests
             DateTimeOffset toUtc,
             CancellationToken cancellationToken = default)
         {
+            Attempts++;
+
             if (Throw)
             {
                 throw new InvalidOperationException("The database is not available.");
