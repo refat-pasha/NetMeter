@@ -26,6 +26,7 @@ public partial class MainForm : Form
         this.headerBar = new Panel();
         this.appTitle = new Label();
         this.appSubtitle = new Label();
+        this.historyButton = new FlatButton();
         this.settingsButton = new FlatButton();
         this.minimizeButton = new FlatButton();
         this.closeButton = new FlatButton();
@@ -65,6 +66,7 @@ public partial class MainForm : Form
         this.headerBar.BackColor = Theme.Background;
         this.headerBar.Controls.Add(this.appTitle);
         this.headerBar.Controls.Add(this.appSubtitle);
+        this.headerBar.Controls.Add(this.historyButton);
         this.headerBar.Controls.Add(this.settingsButton);
         this.headerBar.Controls.Add(this.minimizeButton);
         this.headerBar.Controls.Add(this.closeButton);
@@ -98,6 +100,19 @@ public partial class MainForm : Form
         this.appSubtitle.TabIndex = 1;
         this.appSubtitle.Text = "Live bandwidth monitor";
         //
+        // historyButton
+        //
+        this.historyButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        this.historyButton.BackColor = Theme.Background;
+        this.historyButton.Font = Theme.Small;
+        this.historyButton.ForeColor = Theme.TextSecondary;
+        this.historyButton.Location = new Point(Theme.Px(328), Theme.Px(14));
+        this.historyButton.Name = "historyButton";
+        this.historyButton.Size = new Size(Theme.Px(28), Theme.Px(24));
+        this.historyButton.TabIndex = 2;
+        this.historyButton.Text = "▤";
+        this.historyButton.Click += new EventHandler(this.OnHistoryClick);
+        //
         // settingsButton
         //
         this.settingsButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
@@ -107,7 +122,7 @@ public partial class MainForm : Form
         this.settingsButton.Location = new Point(Theme.Px(358), Theme.Px(14));
         this.settingsButton.Name = "settingsButton";
         this.settingsButton.Size = new Size(Theme.Px(28), Theme.Px(24));
-        this.settingsButton.TabIndex = 2;
+        this.settingsButton.TabIndex = 3;
         this.settingsButton.Text = "⚙";
         this.settingsButton.Click += new EventHandler(this.OnSettingsClick);
         //
@@ -120,7 +135,7 @@ public partial class MainForm : Form
         this.minimizeButton.Location = new Point(Theme.Px(388), Theme.Px(14));
         this.minimizeButton.Name = "minimizeButton";
         this.minimizeButton.Size = new Size(Theme.Px(28), Theme.Px(24));
-        this.minimizeButton.TabIndex = 3;
+        this.minimizeButton.TabIndex = 4;
         this.minimizeButton.Text = "—";
         this.minimizeButton.Click += new EventHandler(this.OnMinimizeClick);
         //
@@ -133,7 +148,7 @@ public partial class MainForm : Form
         this.closeButton.Location = new Point(Theme.Px(418), Theme.Px(14));
         this.closeButton.Name = "closeButton";
         this.closeButton.Size = new Size(Theme.Px(28), Theme.Px(24));
-        this.closeButton.TabIndex = 4;
+        this.closeButton.TabIndex = 5;
         this.closeButton.Text = "✕";
         this.closeButton.Click += new EventHandler(this.OnCloseButtonClick);
         //
@@ -456,6 +471,7 @@ public partial class MainForm : Form
     private Panel headerBar;
     private Label appTitle;
     private Label appSubtitle;
+    private FlatButton historyButton;
     private FlatButton settingsButton;
     private FlatButton minimizeButton;
     private Panel compactHost;

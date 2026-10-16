@@ -17,6 +17,7 @@ internal sealed class TrayAppContext : ApplicationContext
     private readonly TrayIconUpdater _trayIconUpdater;
     private readonly MainForm _mainForm;
     private SettingsForm? _settingsForm;
+    private HistoryForm? _historyForm;
     private bool _exiting;
 
     public TrayAppContext()
@@ -31,6 +32,7 @@ internal sealed class TrayAppContext : ApplicationContext
 
         _mainForm.FormClosed += OnMainFormClosed;
         _mainForm.SettingsRequested += OnSettingsRequested;
+        _mainForm.HistoryRequested += OnHistoryRequested;
         _mainForm.ScopeChanged += OnScopeChanged;
 
         _trayIcon = new NotifyIcon
@@ -111,6 +113,7 @@ internal sealed class TrayAppContext : ApplicationContext
         };
 
         var openItem = new ToolStripMenuItem("Open Net Meter", null, OnOpenClick) { Font = Theme.Small };
+        var historyItem = new ToolStripMenuItem("History…", null, OnHistoryRequested) { Font = Theme.Small };
         var compactItem = new ToolStripMenuItem("Minimise to a small readout", null, OnCompactToggleClick)
         {
             Font = Theme.Small,
@@ -132,6 +135,7 @@ internal sealed class TrayAppContext : ApplicationContext
         compactMenu.Items.Add(new ToolStripMenuItem("Restore full window", null, OnOpenClick) { Font = Theme.Small });
         compactMenu.Items.Add(new ToolStripMenuItem("Sample now", null, OnSampleNowClick) { Font = Theme.Small });
         compactMenu.Items.Add(new ToolStripSeparator());
+        compactMenu.Items.Add(new ToolStripMenuItem("History…", null, OnHistoryRequested) { Font = Theme.Small });
         compactMenu.Items.Add(new ToolStripMenuItem("Settings", null, OnSettingsRequested) { Font = Theme.Small });
         compactMenu.Items.Add(new ToolStripSeparator());
         compactMenu.Items.Add(new ToolStripMenuItem("Exit", null, OnExitClick) { Font = Theme.Small });
@@ -143,6 +147,7 @@ internal sealed class TrayAppContext : ApplicationContext
 
         menu.Items.Add(openItem);
         menu.Items.Add(compactItem);
+        menu.Items.Add(historyItem);
         menu.Items.Add(sampleItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(settingsItem);
@@ -151,6 +156,32 @@ internal sealed class TrayAppContext : ApplicationContext
 
         return menu;
     }
+
+    /// <summary>Shows the day-by-day history window, reusing it if it is already open.</summary>
+    private void ShowHistory()
+    {
+        if (_historyForm is { IsDisposed: false })
+        {
+            _historyForm.ShowAndRaise();
+            return;
+        }
+
+        var form = new HistoryForm(
+            _root.HistoryStore,
+            () => _root.Monitor.Settings.SelectedInterfaceId ?? TrafficSnapshot.TotalScopeId,
+            () => DateTimeOffset.UtcNow,
+            () => _root.Settings.HistoryRetentionDays);
+
+        _historyForm = form;
+
+        // Closed windows are replaced on the next open, rather than kept alive holding a
+        // database handle and a stale chart for no benefit.
+        form.FormClosed += (_, _) => _historyForm = null;
+
+        form.Show(_mainForm);
+    }
+
+    private void OnHistoryRequested(object? sender, EventArgs e) => ShowHistory();
 
     private void OnCompactToggleClick(object? sender, EventArgs e)
     {

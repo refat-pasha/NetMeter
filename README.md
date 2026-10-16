@@ -36,11 +36,15 @@ Or start straight into the compact readout with `--compact`.
 | **Connection picker** | One card naming the adapter being watched; click to switch connection |
 | **Traffic graph** | Scrolling download/upload trace with an auto-scaled axis |
 | **Daily totals** | Downloaded, uploaded and peak speed for the day, from stored history |
+| **History window** | Day-by-day bars over 7, 30 or 90 days, with totals, daily average and busiest day |
 | **Download limits** | Optional daily and monthly allowances, warned about when passed |
 | **Tray icon** | Live arrows in the notification area, rebuilt as rates change |
 | **History** | Per-minute buckets in SQLite, pruned on a configurable retention |
 | **Settings** | Sampling, graph window, limits, retention, notifications, start-at-sign-in |
 | **Single instance** | A second launch wakes the first instead of starting a copy |
+
+The history window is reachable from the tray menu, from the compact pill's menu, and from
+the chart button in the main window's header.
 
 ## Layout of the solution
 

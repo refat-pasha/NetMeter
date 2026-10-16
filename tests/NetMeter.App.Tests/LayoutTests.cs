@@ -1,3 +1,4 @@
+using NetMeter.App.Controls;
 using NetMeter.App.Infrastructure;
 using NetMeter.Core.Settings;
 
@@ -62,14 +63,145 @@ public class LayoutTests
         {
             using var mainForm = new Forms.MainForm();
             using var settingsForm = new Forms.SettingsForm(new NetMeterSettings());
+            using var historyForm = new Forms.HistoryForm(
+                new HistoryTests.FakeHistoryStore(),
+                () => "all",
+                static () => new DateTimeOffset(2026, 10, 30, 0, 0, 0, TimeSpan.Zero),
+                static () => 90);
 
-            foreach (var form in new Form[] { mainForm, settingsForm })
+            foreach (var form in new Form[] { mainForm, settingsForm, historyForm })
             {
                 form.CreateControl();
                 form.PerformLayout();
 
                 AssertNoControlEscapes(form);
             }
+        });
+    }
+
+    [Theory]
+    [InlineData(1.00f)]
+    [InlineData(1.25f)]
+    [InlineData(1.50f)]
+    [InlineData(2.00f)]
+    public void The_history_window_is_scaled_for_the_display(float scale)
+    {
+        DisplayScale.At(scale, () =>
+        {
+            using var form = new Forms.HistoryForm(
+                new HistoryTests.FakeHistoryStore(),
+                () => "all",
+                static () => new DateTimeOffset(2026, 10, 30, 0, 0, 0, TimeSpan.Zero),
+                static () => 90);
+
+            form.CreateControl();
+
+            Assert.Equal(Theme.Px(560), form.ClientSize.Width);
+            Assert.Equal(Theme.Px(430), form.ClientSize.Height);
+        });
+    }
+
+    [Theory]
+    [InlineData(1.00f)]
+    [InlineData(1.25f)]
+    [InlineData(1.50f)]
+    [InlineData(2.00f)]
+    public void The_header_buttons_do_not_overlap_each_other(float scale)
+    {
+        // The history button was added to a header that already held three others, laid out
+        // from fixed offsets. Nothing would complain if it landed on top of the gear; the
+        // two would just both claim the same click.
+        DisplayScale.At(scale, () =>
+        {
+            using var form = new Forms.MainForm();
+
+            form.CreateControl();
+            form.PerformLayout();
+
+            var buttons = new List<Control>();
+
+            foreach (Control child in AllDescendants(form))
+            {
+                if (child.Name.EndsWith("Button", StringComparison.Ordinal))
+                {
+                    buttons.Add(child);
+                }
+            }
+
+            var buttonsInTheHeader = buttons
+                .Where(button => button.Parent?.Name == "headerBar")
+                .OrderBy(button => button.Left)
+                .ToList();
+
+            foreach (var expected in new[] { "historyButton", "settingsButton", "minimizeButton", "closeButton" })
+            {
+                Assert.Contains(buttonsInTheHeader, button => button.Name == expected);
+            }
+
+            // Only siblings are compared. Left and Right are relative to the parent, so a
+            // button in the status strip carries no relationship to one in the header bar,
+            // and checking them against each other would report collisions that are not
+            // there while missing the ones that are.
+            foreach (var row in buttons.GroupBy(button => button.Parent?.Name ?? string.Empty))
+            {
+                var ordered = row.OrderBy(button => button.Left).ToList();
+
+                for (var i = 1; i < ordered.Count; i++)
+                {
+                    var left = ordered[i - 1];
+                    var right = ordered[i];
+
+                    Assert.True(
+                        left.Right <= right.Left,
+                        $"{left.Name} ends at {left.Right} but {right.Name} starts at {right.Left} in {row.Key}.");
+                }
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(1.00f)]
+    [InlineData(1.25f)]
+    [InlineData(1.50f)]
+    [InlineData(2.00f)]
+    public void The_summary_cards_are_pitched_by_the_scaled_width(float scale)
+    {
+        // The cards were positioned as "a scaled base plus an unscaled step per column",
+        // which is right for the first card and wrong for the rest: at 125% the step was
+        // still 134px against cards 155px wide, so every card after the first sat back on
+        // top of its neighbour and, because siblings paint in reverse order, the card
+        // underneath swallowed the first letter of the caption beside it.
+        DisplayScale.At(scale, () =>
+        {
+            using var form = new Forms.HistoryForm(
+                new HistoryTests.FakeHistoryStore(),
+                () => "all",
+                static () => new DateTimeOffset(2026, 10, 30, 0, 0, 0, TimeSpan.Zero),
+                static () => 90);
+
+            form.Show();
+            form.PerformLayout();
+
+            var summary = (Panel)form.Controls["summaryBar"]!;
+
+            var cards = summary.Controls
+                .OfType<StatBlock>()
+                .OrderBy(card => card.Left)
+                .ToList();
+
+            Assert.Equal(4, cards.Count);
+
+            for (var i = 1; i < cards.Count; i++)
+            {
+                var left = cards[i - 1];
+                var right = cards[i];
+
+                Assert.True(
+                    left.Right <= right.Left,
+                    $"{left.Name} ends at {left.Right} but {right.Name} starts at {right.Left} at {scale:P0}.");
+            }
+
+            form.Hide();
         });
     }
 

@@ -134,6 +134,11 @@ public partial class MainForm : Form
     /// <summary>Raised when the user asks for the settings window.</summary>
     public event EventHandler? SettingsRequested;
 
+    /// <summary>Raised when the user asks for the day-by-day history window.</summary>
+    public event EventHandler? HistoryRequested;
+
+    private void OnHistoryClick(object? sender, EventArgs e) => HistoryRequested?.Invoke(this, EventArgs.Empty);
+
     /// <summary>
     /// Right-click menu for the compact readout.
     /// </summary>

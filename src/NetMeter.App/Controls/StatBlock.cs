@@ -69,7 +69,10 @@ public sealed class StatBlock : Control
 
         var bounds = new Rectangle(0, 0, Width - 1, Height - 1);
 
-        using var cardPath = CreateRoundedPath(bounds, 8);
+        // The corner radius is scaled like everything else. Left unscaled it stays at eight
+        // pixels on a card that grows with the display, so the rounding quietly flattens
+        // out at higher scales instead of holding its shape.
+        using var cardPath = CreateRoundedPath(bounds, Theme.Px(8f));
 
         using var cardBrush = new SolidBrush(Theme.Surface);
         graphics.FillPath(cardBrush, cardPath);
