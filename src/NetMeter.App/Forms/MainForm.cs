@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Drawing.Drawing2D;
 using NetMeter.App.Controls;
 using NetMeter.App.Infrastructure;
 using NetMeter.Core.Formatting;
@@ -600,7 +601,58 @@ public partial class MainForm : Form
             _suppressPositionTracking = false;
         }
 
+        // Clip the window to the pill. Rounding the readout's own corners was not enough:
+        // compact mode is this same window shrunk down, and a window is always a rectangle,
+        // so its background still filled the four corners the pill left empty and the
+        // readout read as a rounded rectangle sitting inside a square outline.
+        ApplyCompactShape();
+
         RenderCompact();
+    }
+
+    /// <summary>
+    /// Gives the window the readout's outline, or gives it back its ordinary rectangle.
+    /// </summary>
+    /// <remarks>
+    /// A window region is the only thing that makes the corners genuinely round: the form's
+    /// own background is opaque and rectangular, so anything it paints outside the pill is
+    /// visible whether or not the control drew a curve there. It also means clicks on the
+    /// corners fall through to whatever is behind, which is what a readout that looks like a
+    /// floating pill should do.
+    /// <para>
+    /// Applied after the resize, because the region is in window coordinates and the
+    /// readout's height is what sets the radius.
+    /// </para>
+    /// </remarks>
+    private void ApplyCompactShape()
+    {
+        Region? previous = Region;
+
+        if (IsCompact)
+        {
+            var radius = ClientSize.Height / 2f;
+
+            using var path = new GraphicsPath();
+
+            var diameter = radius * 2f;
+            var width = ClientSize.Width - 1f;
+            var height = ClientSize.Height - 1f;
+
+            path.AddArc(new RectangleF(0f, 0f, diameter, diameter), 180f, 90f);
+            path.AddArc(new RectangleF(width - diameter, 0f, diameter, diameter), 270f, 90f);
+            path.AddArc(new RectangleF(width - diameter, height - diameter, diameter, diameter), 0f, 90f);
+            path.AddArc(new RectangleF(0f, height - diameter, diameter, diameter), 90f, 90f);
+            path.CloseFigure();
+
+            previous?.Dispose();
+
+            Region = new Region(path);
+        }
+        else
+        {
+            previous?.Dispose();
+            Region = null;
+        }
     }
 
     /// <summary>
@@ -747,6 +799,10 @@ public partial class MainForm : Form
         }
 
         _suppressPositionTracking = false;
+
+        // The window was clipped to a pill for compact mode; the full view is an ordinary
+        // rectangle and would otherwise come back with its corners bitten off.
+        ApplyCompactShape();
 
         RenderAll();
     }

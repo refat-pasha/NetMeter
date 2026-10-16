@@ -158,6 +158,60 @@ public class CompactShapeTests
         });
     }
 
+    [Theory]
+    [InlineData(1.00f)]
+    [InlineData(1.25f)]
+    [InlineData(1.50f)]
+    [InlineData(2.00f)]
+    public void The_compact_window_itself_is_a_pill(float scale)
+    {
+        // Rounding the readout's own corners was not enough, and this is why. Compact mode
+        // is the full window shrunk down, and a window is a rectangle: its opaque
+        // background fills whatever the pill left empty, so the readout read as a rounded
+        // rectangle sitting inside a square outline. Only a window region removes the
+        // corners, and it has to be given back on the way out or the full view comes back
+        // with its own corners bitten off.
+        DisplayScale.At(scale, () =>
+        {
+            StaRunner.Run(() =>
+            {
+                using var form = new Forms.MainForm();
+
+                form.CreateControl();
+                form.PerformLayout();
+
+                Assert.True(form.Region is null, "The full view should be an ordinary rectangle.");
+
+                form.EnterCompactMode();
+                form.PerformLayout();
+
+                using (var region = form.Region)
+                {
+                    Assert.NotNull(region);
+
+                    // The extreme corner is outside the window; the middle is inside.
+                    Assert.False(region.IsVisible(new Point(0, 0)), "The top-left corner is still window.");
+                    Assert.False(
+                        region.IsVisible(new Point(0, form.ClientSize.Height - 1)),
+                        "The bottom-left corner is still window.");
+                    Assert.True(
+                        region.IsVisible(new Point(form.ClientSize.Width / 2, form.ClientSize.Height / 2)),
+                        "The middle of the readout is not part of the window.");
+
+                    // The seam between the two halves stays inside, or the halves separate.
+                    Assert.True(region.IsVisible(new Point(form.ClientSize.Width / 2, 0)));
+                }
+
+                form.ExitCompactMode();
+                form.PerformLayout();
+
+                using var restored = form.Region;
+
+                Assert.True(restored is null, "Leaving compact mode should restore the whole rectangle.");
+            });
+        });
+    }
+
     [Fact]
     public void A_rate_is_shortened_rather_than_run_off_the_end()
     {
