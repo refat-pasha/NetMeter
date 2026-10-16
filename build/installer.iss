@@ -95,10 +95,12 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; \
   Since the process is ours and the only thing holding the file open is a monitor the
   user is about to replace anyway, closing it is unambiguous. taskkill reports 128 when
   nothing matched, which is the common case on a first install and is not an error here. }
-function StopRunningApp(): Boolean;
+function StopRunningApp(out WasRunning: Boolean): Boolean;
 var
   ResultCode: Integer;
 begin
+  WasRunning := False;
+
   Result := Exec(
     ExpandConstant('{sys}\taskkill.exe'),
     '/F /IM {#AppExeName}',
@@ -106,38 +108,34 @@ begin
     SW_HIDE,
     ewWaitUntilTerminated,
     ResultCode);
+
+  { taskkill exits 0 when it terminated something and 128 when nothing matched, which is
+    the ordinary case on a first install. }
+  WasRunning := Result and (ResultCode = 0);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  Waited: Integer;
+  WasRunning: Boolean;
 begin
   if CurStep <> ssInstall then
   begin
     exit;
   end;
 
-  if not StopRunningApp then
+  if not StopRunningApp(WasRunning) then
   begin
-    Log('taskkill was not run; continuing anyway.');
+    Log('taskkill could not be run; the install continues and may fail if Net Meter is open.');
+    exit;
   end;
 
-  { taskkill is asynchronous in practice: it returns once the terminate is queued, and the
-    process can hold its image for a moment afterwards. Looping until taskkill stops
-    finding it is the only reliable way to know the file is free before copying over it. }
-  for Waited := 1 to 40 do
+  if WasRunning then
   begin
-    if not StopRunningApp then
-    begin
-      Sleep(250);
-    end
-    else
-    begin
-      Sleep(250);
-      if not StopRunningApp then
-      begin
-        exit;
-      end;
-    end;
+    { One short wait, not a loop. taskkill reports the process is gone before Windows has
+      finished tearing the image down, but only briefly. An earlier version polled
+      taskkill until it stopped matching, which never happened: Exec returns true whenever
+      the process was launched, which is always, so the loop ran to its full forty
+      iterations and added ten seconds to every install. }
+    Sleep(1200);
   end;
 end;
