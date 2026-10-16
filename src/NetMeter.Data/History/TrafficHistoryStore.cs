@@ -184,6 +184,39 @@ public sealed class TrafficHistoryStore : ITrafficHistoryStore, IAsyncDisposable
     }
 
     /// <inheritdoc />
+    public async Task<PeakRates> GetPeakRatesAsync(
+        string scopeId,
+        DateTimeOffset fromUtc,
+        DateTimeOffset toUtc,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(scopeId);
+
+        var fromMs = fromUtc.ToUnixTimeMilliseconds();
+        var toMs = toUtc.ToUnixTimeMilliseconds();
+
+        // MAX over the stored per-minute maxima, done in SQL so the answer does not depend
+        // on loading a day of minutes into memory to reduce in managed code.
+        var peak = await _context.Buckets
+            .AsNoTracking()
+            .Where(entity => entity.ScopeId == scopeId
+                && entity.MinuteUtcMs >= fromMs
+                && entity.MinuteUtcMs <= toMs)
+            .GroupBy(_ => 1)
+            .Select(group => new
+            {
+                Received = group.Max(entity => entity.MaxReceivedBps),
+                Sent = group.Max(entity => entity.MaxSentBps),
+            })
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return peak is null
+            ? PeakRates.None
+            : new PeakRates(peak.Received, peak.Sent);
+    }
+
+    /// <inheritdoc />
     public async Task<int> PruneAsync(DateTimeOffset olderThanUtc, CancellationToken cancellationToken = default)
     {
         var cutoffMs = olderThanUtc.ToUnixTimeMilliseconds();

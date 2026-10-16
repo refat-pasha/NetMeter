@@ -98,6 +98,12 @@ public partial class MainForm : Form
         _traffic = monitor.GetLatest();
         RenderAll();
 
+        // Seed the day's peak from history on every launch. ResetWindow covers a change of
+        // adapter but is not called here, so without this the card read "peak today" while
+        // showing only what had been sampled since the app started - which is the one case
+        // the stored maxima exist to fix.
+        _ = RestorePeakAsync();
+
         monitor.Sampled += OnSampled;
         monitor.QuotaExceeded += OnQuotaExceeded;
     }
@@ -467,7 +473,55 @@ public partial class MainForm : Form
             _peakUpload = 0;
         }
 
+        // The peak card says "peak today", so the starting point has to be today's peak
+        // and not zero. Sampling alone would reset the day's high-water mark every time
+        // the app was restarted, which is the difference between a peak and a high point
+        // in the last ten minutes.
+        _ = RestorePeakAsync();
+
         RenderAll();
+    }
+
+    /// <summary>Seeds the running peak from today's recorded history, for the current scope.</summary>
+    private async Task RestorePeakAsync()
+    {
+        if (_historyStore is null)
+        {
+            return;
+        }
+
+        var scope = _scopeId;
+        var startOfDay = new DateTimeOffset(DateTimeOffset.UtcNow.UtcDateTime.Date, TimeSpan.Zero);
+
+        PeakRates stored;
+
+        try
+        {
+            stored = await _historyStore
+                .GetPeakRatesAsync(scope, startOfDay, DateTimeOffset.UtcNow)
+                .ConfigureAwait(false);
+        }
+        catch (Exception failure)
+        {
+            AppLog.Warn($"Could not read today's peak: {failure.Message}");
+            return;
+        }
+
+        lock (_sampleGate)
+        {
+            // Guarded on the scope, because the read is asynchronous and the user can
+            // switch adapter while it is in flight. Seeding the peak from another adapter's
+            // history would be worse than showing none.
+            if (_scopeId != scope || !stored.HasAny)
+            {
+                return;
+            }
+
+            _peakDownload = Math.Max(_peakDownload, stored.MaxReceivedBps);
+            _peakUpload = Math.Max(_peakUpload, stored.MaxSentBps);
+        }
+
+        RenderReport();
     }
 
     private void OnSampleClick(object? sender, EventArgs e)

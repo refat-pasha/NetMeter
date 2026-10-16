@@ -644,6 +644,15 @@ public sealed class TrafficMonitorTests : IDisposable
             return Task.FromResult(empty);
         }
 
+        public PeakRates Peaks { get; set; } = PeakRates.None;
+
+        public Task<PeakRates> GetPeakRatesAsync(
+            string scopeId,
+            DateTimeOffset fromUtc,
+            DateTimeOffset toUtc,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(Peaks);
+
         public Task<int> PruneAsync(DateTimeOffset olderThanUtc, CancellationToken cancellationToken = default)
         {
             var removed = 0;

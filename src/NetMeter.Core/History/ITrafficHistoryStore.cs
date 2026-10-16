@@ -36,6 +36,21 @@ public interface ITrafficHistoryStore
         DateTimeOffset toUtc,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Returns the fastest rates recorded for a scope between two instants, in bytes per
+    /// second.
+    /// </summary>
+    /// <remarks>
+    /// Read back from the stored per-minute maxima so that a day's peak still reflects the
+    /// whole day after the app has been restarted. Live sampling alone can only know about
+    /// the current run.
+    /// </remarks>
+    Task<PeakRates> GetPeakRatesAsync(
+        string scopeId,
+        DateTimeOffset fromUtc,
+        DateTimeOffset toUtc,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Deletes every bucket older than the cutoff. Returns the rows removed.</summary>
     Task<int> PruneAsync(DateTimeOffset olderThanUtc, CancellationToken cancellationToken = default);
 }

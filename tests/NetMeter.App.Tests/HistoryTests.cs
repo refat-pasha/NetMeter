@@ -711,6 +711,24 @@ public class HistoryTests
             return Task.FromResult(Daily);
         }
 
+        public PeakRates Peaks { get; set; } = PeakRates.None;
+
+        public int PeakQueries { get; private set; }
+
+        public DateTimeOffset? PeakFrom { get; private set; }
+
+        public Task<PeakRates> GetPeakRatesAsync(
+            string scopeId,
+            DateTimeOffset fromUtc,
+            DateTimeOffset toUtc,
+            CancellationToken cancellationToken = default)
+        {
+            PeakQueries++;
+            PeakFrom = fromUtc;
+
+            return Task.FromResult(Peaks);
+        }
+
         public Task<int> PruneAsync(DateTimeOffset olderThanUtc, CancellationToken cancellationToken = default)
             => Task.FromResult(0);
     }
