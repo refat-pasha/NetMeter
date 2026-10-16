@@ -29,6 +29,16 @@ OutputDir={#OutputDir}
 OutputBaseFilename=NetMeter-{#AppVersion}-setup
 SetupIconFile=..\build\NetMeter.ico
 UninstallDisplaySize=52000000
+
+; CloseApplications is left on because it is the right mechanism when Restart Manager can
+; see the app, and costs nothing when it cannot. It is not sufficient on its own: with a
+; tray app that never registers its file usage, Restart Manager reports "Found 0 files to
+; register" and the replacement still fails. StopRunningApp below is what actually makes
+; an upgrade work.
+CloseApplications=yes
+CloseApplicationsFilter=*.exe|*.dll|*.pdb
+RestartApplications=no
+
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
@@ -71,3 +81,63 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; \
     ValueType: string; ValueName: "NetMeter"; \
     ValueData: """{app}\{#AppExeName}"""; \
     Flags: uninsdeletevalue; Tasks: startup
+
+[Code]
+{ Stops a running copy before the new files are written.
+
+  A Windows executable cannot be replaced while it is running, so an upgrade over an
+  existing install fails with "DeleteFile failed; code 5 - Access is denied" and the only
+  way out is cancelling. Restart Manager is the mechanism designed for this and is enabled
+  above, but it found nothing to act on here: the app lives in the tray and never
+  registers its file usage, so the log reads "Found 0 files to register with
+  RestartManager" and the prompt never appears.
+
+  Since the process is ours and the only thing holding the file open is a monitor the
+  user is about to replace anyway, closing it is unambiguous. taskkill reports 128 when
+  nothing matched, which is the common case on a first install and is not an error here. }
+function StopRunningApp(): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := Exec(
+    ExpandConstant('{sys}\taskkill.exe'),
+    '/F /IM {#AppExeName}',
+    '',
+    SW_HIDE,
+    ewWaitUntilTerminated,
+    ResultCode);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Waited: Integer;
+begin
+  if CurStep <> ssInstall then
+  begin
+    exit;
+  end;
+
+  if not StopRunningApp then
+  begin
+    Log('taskkill was not run; continuing anyway.');
+  end;
+
+  { taskkill is asynchronous in practice: it returns once the terminate is queued, and the
+    process can hold its image for a moment afterwards. Looping until taskkill stops
+    finding it is the only reliable way to know the file is free before copying over it. }
+  for Waited := 1 to 40 do
+  begin
+    if not StopRunningApp then
+    begin
+      Sleep(250);
+    end
+    else
+    begin
+      Sleep(250);
+      if not StopRunningApp then
+      begin
+        exit;
+      end;
+    end;
+  end;
+end;
