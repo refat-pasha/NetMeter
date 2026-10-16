@@ -45,7 +45,7 @@ public class LayoutTests
             using var form = new Forms.SettingsForm(new NetMeterSettings());
 
             Assert.Equal(Theme.Px(440), form.ClientSize.Width);
-            Assert.Equal(Theme.Px(402), form.ClientSize.Height);
+            Assert.Equal(Theme.Px(446), form.ClientSize.Height);
         });
     }
 

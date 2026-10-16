@@ -131,10 +131,27 @@ put it somewhere unreachable.
 the live settings rather than a hand-written field list, so a setting added later is carried
 across instead of silently dropped.
 
+**No stock input controls anywhere.** `NumericUpDown` and `CheckBox` cannot be themed:
+setting their `BackColor` paints only the client area, while the border, the spin arrows
+and the tick are drawn by Windows in system colours. On the dark surface that left five
+white boxes and three grey checkboxes sitting in the middle of the settings dialog. They
+are replaced by `NumberField` and `CheckRow`, both hand-painted, and a test fails if either
+stock type ever reappears.
+
+**Settings rows are stacked from one running offset.** The dialog computes each row's
+position from a running `top` rather than hand-placed coordinates, so the two columns stay
+aligned and changing one row's height cannot silently push another off the dialog.
+
+**Adapters with no identity are dropped.** A machine with one Wi-Fi card also lists several
+"Local Area Connection" adapters with no MAC, no description and no traffic. They are
+Windows placeholders; harmless to the totals, but noise in a picker whose whole job is to
+show the one connection you care about. An adapter with no MAC that *has* moved bytes is
+still listed, because that is a real connection.
+
 ## Verifying it
 
 ```powershell
-dotnet test            # 161 tests
+dotnet test            # 193 tests
 ```
 
 The App tests run on a dedicated STA thread (`StaRunner`), because WinForms controls must be

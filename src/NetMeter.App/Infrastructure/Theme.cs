@@ -145,6 +145,7 @@ internal static class Theme
     // creating one per paint would exhaust handles within minutes.
     private static readonly Font CaptionFont = new(SemiboldFontFamily, 10f);
     private static readonly Font DialValueFont = new(DisplayFontFamily, 21f);
+    private static readonly Font SettingValueFont = new(SemiboldFontFamily, 10f);
     private static readonly Font CompactValueFont = new(SemiboldFontFamily, 10.5f);
     private static readonly Font CompactValueSmallFont = new(SemiboldFontFamily, 9f);
     private static readonly Font CompactValueTinyFont = new(SemiboldFontFamily, 7.5f);
@@ -160,6 +161,9 @@ internal static class Theme
 
     public static Font Caption => CaptionFont;
     public static Font DialValue => DialValueFont;
+
+    /// <summary>Value shown in a settings number field.</summary>
+    public static Font SettingValue => SettingValueFont;
 
     /// <summary>Rate figure in the compact widget.</summary>
     public static Font CompactValue => CompactValueFont;
@@ -275,6 +279,7 @@ internal static class Theme
     {
         CaptionFont.Dispose();
         DialValueFont.Dispose();
+        SettingValueFont.Dispose();
         CompactValueFont.Dispose();
         CompactValueSmallFont.Dispose();
         CompactValueTinyFont.Dispose();

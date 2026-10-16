@@ -51,7 +51,7 @@ public partial class SettingsForm : Form
     {
         Padding = new Padding(1);
 
-        foreach (Control control in new Control[] { captionBar, host, footer })
+        foreach (Control control in new Control[] { captionBar, host })
         {
             control.MouseDown += OnChromeMouseDown;
         }
@@ -85,11 +85,12 @@ public partial class SettingsForm : Form
         startupCheck.Checked = StartupManager.IsRegisteredForStartup();
     }
 
-    private static decimal ToMegabytes(long bytes) =>
-        bytes <= 0 ? 0 : Math.Clamp((decimal)bytes / (1024 * 1024), 0, 1024 * 1024);
+    /// <summary>Bytes as whole megabytes, which is the unit the field is labelled in.</summary>
+    private static long ToMegabytes(long bytes) =>
+        bytes <= 0 ? 0 : Math.Clamp(bytes / (1024 * 1024), 0, 1_048_576);
 
-    private static long FromMegabytes(decimal megabytes) =>
-        megabytes <= 0 ? 0 : (long)(megabytes * 1024 * 1024);
+    private static long FromMegabytes(long megabytes) =>
+        megabytes <= 0 ? 0 : Math.Min(megabytes * 1024 * 1024, long.MaxValue);
 
     private void OnSaveClick(object? sender, EventArgs e)
     {
@@ -98,6 +99,9 @@ public partial class SettingsForm : Form
         _settings.HistoryRetentionDays = (int)retentionNumeric.Value;
         _settings.DailyQuotaBytes = FromMegabytes(dailyQuotaNumeric.Value);
         _settings.MonthlyQuotaBytes = FromMegabytes(monthlyQuotaNumeric.Value);
+
+        ArgumentOutOfRangeException.ThrowIfLessThan(_settings.PollIntervalMs, NetMeterSettings.MinPollMs);
+        ArgumentOutOfRangeException.ThrowIfLessThan(_settings.GraphWindowSeconds, NetMeterSettings.MinGraphSeconds);
         _settings.NotifyOnQuotaExceeded = notifyCheck.Checked;
         _settings.MinimizeToTrayOnClose = trayCheck.Checked;
 

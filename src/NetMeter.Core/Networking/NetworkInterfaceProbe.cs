@@ -67,7 +67,8 @@ public sealed class NetworkInterfaceProbe : INetworkInterfaceProbe
         var readings = ReadAll()
             .Where(static reading => reading.IsUp
                 && reading.Kind != NetworkInterfaceKind.Loopback
-                && !IsVirtual(reading))
+                && !IsVirtual(reading)
+                && !IsDisconnectedStub(reading))
             .ToList();
 
         // An adapter with no MAC address cannot be matched to a physical card, so it is
@@ -96,6 +97,26 @@ public sealed class NetworkInterfaceProbe : INetworkInterfaceProbe
             .ThenBy(static reading => reading.DisplayName, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
+
+    /// <summary>
+    /// Whether an adapter is a Windows placeholder rather than something real.
+    /// </summary>
+    /// <remarks>
+    /// A machine with one Wi-Fi card still lists several "Local Area Connection" adapters
+    /// that have no MAC address, no description and never carry a byte. They are harmless
+    /// to the totals, but they are noise in a picker whose whole job is to show the one
+    /// connection you care about.
+    /// <para>
+    /// An adapter with no MAC, no description and no traffic is treated as one of these.
+    /// The traffic test matters: a genuinely connected adapter that has simply not moved
+    /// any bytes yet must still be listed.
+    /// </para>
+    /// </remarks>
+    private static bool IsDisconnectedStub(InterfaceReading reading) =>
+        reading.PhysicalAddress.Length == 0
+        && reading.Description.Length == 0
+        && reading.BytesReceived == 0
+        && reading.BytesSent == 0;
 
     /// <summary>
     /// Picks the adapter that best represents a MAC address group: the live one first, then
