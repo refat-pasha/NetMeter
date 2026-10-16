@@ -220,7 +220,11 @@ public partial class HistoryForm : Form
             Theme.Px(9));
 
         card.Name = $"{caption.Replace(" ", string.Empty)}Card";
-        card.Size = new Size(Theme.Px(CardWidth), Theme.Px(SummaryHeight - 20));
+
+        // The card asks to be as tall as its own text bands need, with room for padding
+        // above the caption and below the detail. Sizing it to whatever is left in the bar
+        // is what squeezed the bands together in the first place.
+        card.Size = new Size(Theme.Px(CardWidth), Theme.Px(StatBlock.PreferredHeight));
         card.TabIndex = 4 + column;
     }
 
@@ -230,7 +234,7 @@ public partial class HistoryForm : Form
     private const int FormHeight = 430;
     private const int CaptionHeight = 46;
     private const int RangeBarHeight = 38;
-    private const int SummaryHeight = 76;
+    private const int SummaryHeight = 88;
     private const int FooterHeight = 24;
     private const int CardWidth = 124;
     private const int CardGap = 10;

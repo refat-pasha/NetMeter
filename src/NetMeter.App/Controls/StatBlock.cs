@@ -89,9 +89,9 @@ public sealed class StatBlock : Control
         var textLeft = Theme.Px(14);
         var textWidth = Math.Max(0, Width - textLeft - Theme.Px(8));
 
-        using var captionFont = Theme.Font(8f);
+        using var captionFont = Theme.Font(CaptionPoints);
         using var valueFont = new Font(Theme.SemiboldFontFamily, 14f, FontStyle.Regular, GraphicsUnit.Point);
-        using var detailFont = Theme.Font(7.5f);
+        using var detailFont = Theme.Font(DetailPoints);
 
         // The three lines get bands that do not overlap and that stay inside the card.
         // Previously the value band and the detail band overlapped, and the detail band
@@ -129,25 +129,40 @@ public sealed class StatBlock : Control
 
     /// <summary>Where each line sits inside the card, in design pixels.</summary>
     /// <remarks>
-    /// These bands assume a card about 56 pixels tall and are laid out so that
-    /// <see cref="DetailTop"/> plus <see cref="DetailHeight"/> stays inside it. The value
-    /// line is the tallest, so it gets the room and the two small lines are sized to what
-    /// the caption font actually needs rather than to a round number.
+    /// Three rules, all of which were broken and each of which looks like nothing more than
+    /// slightly tight text.
     /// <para>
-    /// They are visible to the test project because the fault they prevent is invisible:
-    /// bands that overlap do not throw, do not clip anything, and simply leave the caption
-    /// looking like it belongs to nothing.
+    /// The bands must not overlap, and the card must be tall enough to hold all three with
+    /// padding above the caption and below the detail. The bottom padding went missing when
+    /// the cards were sized down, leaving the detail line sitting on the card's edge.
+    /// </para>
+    /// <para>
+    /// Each band must be taller than the text it holds. TextRenderer clips to the rectangle
+    /// it is given, so a band with no slack does not overflow gracefully - it slices the
+    /// bottom off every letter.
+    /// </para>
+    /// <para>
+    /// The sizing is scale-independent, which is easy to get wrong. The fonts are given in
+    /// points, so GDI renders them at the real device DPI, while these bands are design
+    /// pixels scaled by <c>Theme.Px</c>. Both grow together, so a band that fits at 100%
+    /// still fits at 200% - but only if the band is measured against the font at 96 DPI
+    /// rather than against whatever the current display happens to be. The detail band was
+    /// 10 for a font needing 10, which fits exactly and therefore clips.
     /// </para>
     /// </remarks>
-    internal const int CaptionTop = 8;
-    internal const int CaptionHeight = 12;
-    internal const int ValueTop = 22;
-    internal const int ValueHeight = 21;
-    internal const int DetailTop = 44;
-    internal const int DetailHeight = 11;
+    internal const int CaptionTop = 7;
+    internal const int CaptionHeight = 14;
+    internal const int ValueTop = 24;
+    internal const int ValueHeight = 23;
+    internal const int DetailTop = 50;
+    internal const int DetailHeight = 14;
 
     /// <summary>The card height these bands are laid out for, in design pixels.</summary>
-    internal const int PreferredHeight = 56;
+    internal const int PreferredHeight = 70;
+
+    /// <summary>The point size each line is set in, for sizing the bands around them.</summary>
+    internal const float CaptionPoints = 8f;
+    internal const float DetailPoints = 7.5f;
 
     private static GraphicsPath CreateRoundedPath(Rectangle bounds, float radius)
     {

@@ -226,34 +226,34 @@ public partial class MainForm : Form
         this.reportHost.Dock = DockStyle.Top;
         this.reportHost.Name = "reportHost";
         this.reportHost.Padding = new Padding(14, 8, 14, 4);
-        this.reportHost.Size = new Size(Theme.Px(460), Theme.Px(72));
+        this.reportHost.Size = new Size(Theme.Px(460), Theme.Px(88));
         this.reportHost.TabIndex = 3;
         //
         // statDownloaded
         //
         this.statDownloaded.Accent = Theme.Download;
         this.statDownloaded.Caption = "Downloaded";
-        this.statDownloaded.Location = new Point(Theme.Px(14), Theme.Px(10));
+        this.statDownloaded.Location = new Point(Theme.Px(14), Theme.Px(9));
         this.statDownloaded.Name = "statDownloaded";
-        this.statDownloaded.Size = new Size(Theme.Px(138), Theme.Px(56));
+        this.statDownloaded.Size = new Size(Theme.Px(138), Theme.Px(70));
         this.statDownloaded.TabIndex = 0;
         //
         // statUploaded
         //
         this.statUploaded.Accent = Theme.Upload;
         this.statUploaded.Caption = "Uploaded";
-        this.statUploaded.Location = new Point(Theme.Px(160), Theme.Px(10));
+        this.statUploaded.Location = new Point(Theme.Px(160), Theme.Px(9));
         this.statUploaded.Name = "statUploaded";
-        this.statUploaded.Size = new Size(Theme.Px(138), Theme.Px(56));
+        this.statUploaded.Size = new Size(Theme.Px(138), Theme.Px(70));
         this.statUploaded.TabIndex = 1;
         //
         // statPeak
         //
         this.statPeak.Accent = Theme.Quota;
         this.statPeak.Caption = "Peak today";
-        this.statPeak.Location = new Point(Theme.Px(306), Theme.Px(10));
+        this.statPeak.Location = new Point(Theme.Px(306), Theme.Px(9));
         this.statPeak.Name = "statPeak";
-        this.statPeak.Size = new Size(Theme.Px(138), Theme.Px(56));
+        this.statPeak.Size = new Size(Theme.Px(138), Theme.Px(70));
         this.statPeak.TabIndex = 2;
         //
         // graphHost

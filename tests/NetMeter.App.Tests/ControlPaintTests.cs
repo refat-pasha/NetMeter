@@ -376,6 +376,51 @@ public class ControlPaintTests
         });
     }
 
+    [Theory]
+    [InlineData(1.00f)]
+    [InlineData(1.25f)]
+    [InlineData(1.50f)]
+    [InlineData(2.00f)]
+    public void StatBlock_bands_have_slack_for_the_text_they_hold(float scale)
+    {
+        // TextRenderer clips to the rectangle it is given, so a band with no slack does not
+        // overflow gracefully - it slices the bottom off every letter. That is exactly what
+        // happened to the detail line: the band was sized to what the text appeared to
+        // need, fitted with nothing to spare, and the glyphs came out half-erased.
+        //
+        // The arithmetic is deliberately done in design pixels at 96 DPI rather than
+        // against the current display. The fonts are set in points, so GDI renders them at
+        // the real device DPI, while the bands are design pixels scaled by Theme.Px. Both
+        // grow together, which means the requirement does not change with the scale - and
+        // a test that measures against the live font instead would report the same numbers
+        // at every scale while the real app clipped.
+        StaRunner.Run(() =>
+        {
+            const double PointsToPixelsAt96Dpi = 96d / 72d;
+            const int Slack = 2;
+
+            var bands = new (string Name, int Height, float Points)[]
+            {
+                ("caption", StatBlock.CaptionHeight, StatBlock.CaptionPoints),
+                ("value", StatBlock.ValueHeight, ValuePoints),
+                ("detail", StatBlock.DetailHeight, StatBlock.DetailPoints),
+            };
+
+            foreach (var (name, height, points) in bands)
+            {
+                var needed = (int)Math.Ceiling(points * PointsToPixelsAt96Dpi);
+
+                Assert.True(
+                    height >= needed + Slack,
+                    $"At {scale:P0} the {name} band is {height}px for a {points}pt font needing "
+                    + $"{needed}px. Below {needed + Slack} it has no slack and the glyphs clip.");
+            }
+        });
+    }
+
+    /// <summary>The point size the figure line is set in.</summary>
+    private const float ValuePoints = 14f;
+
     [Fact]
     public void StatBlock_paints_with_and_without_a_value()
     {
