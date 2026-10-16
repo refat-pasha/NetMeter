@@ -27,6 +27,8 @@
     <AssemblyName>NetMeter</AssemblyName>
     <RootNamespace>NetMeter.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Drawn by build\New-Icon.ps1, so the shell icon stays in step with Theme.cs. -->
+    <ApplicationIcon>..\..\build\NetMeter.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <StartupObject>NetMeter.App.Program</StartupObject>
 

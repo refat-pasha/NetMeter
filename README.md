@@ -54,6 +54,39 @@ third to save startup time nobody would notice on something that lives in the tr
 Settings and history live in `%APPDATA%\NetMeter`, so a copied exe shares them with any
 other copy of the app.
 
+### Building an installer
+
+```powershell
+.\build\Build-Installer.ps1
+```
+
+This publishes the standalone exe and then compiles it into
+`dist\installer\NetMeter-1.0.0-setup.exe` with [Inno Setup](https://jrsoftware.org/isdocs.php),
+a per-user install available through the package manager:
+
+```powershell
+winget install JRSoftware.InnoSetup
+```
+
+The setup program installs to `%LOCALAPPDATA%\Programs\Net Meter`, adds a Start menu entry
+and an uninstaller, optionally a desktop shortcut, and can register the app to start at
+sign-in. It installs per-user by default, because the app only ever writes to its own
+AppData and an elevation prompt for that is noise; the wizard still offers a machine-wide
+install.
+
+It compiles the exe first rather than trusting whatever is already in `dist`, so the
+installer can never ship yesterday's build under today's version number.
+
+### The icon
+
+`build\NetMeter.ico` is drawn by `build\New-Icon.ps1` rather than checked in as an opaque
+binary, so it stays in step with the colours in `Theme.cs` and its construction is
+reviewable. Re-run that script after changing the palette.
+
+It is a single 64 px image rather than seven sizes. Windows scales whatever it is not
+given, and it is the small sizes it actually asks for — so the alternative is a container
+that only half the tools on a machine can read, for sharpness nobody would notice.
+
 ## What it does
 
 | Feature | Behaviour |
