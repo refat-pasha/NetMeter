@@ -160,7 +160,7 @@ public partial class MainForm : Form
         // A little breathing room around the connection card.
         this.connectionHost.Dock = DockStyle.Top;
         this.connectionHost.Name = "connectionHost";
-        this.connectionHost.Padding = new Padding(14, 4, 14, 2);
+        this.connectionHost.Padding = new Padding(Theme.Px(14), Theme.Px(4), Theme.Px(14), Theme.Px(2));
         this.connectionHost.Size = new Size(Theme.Px(460), Theme.Px(62));
         this.connectionHost.TabIndex = 1;
         //
@@ -193,7 +193,7 @@ public partial class MainForm : Form
         // not flexible: letting it stretch is what left a dead gap under the gauges.
         this.dialHost.Dock = DockStyle.Top;
         this.dialHost.Name = "dialHost";
-        this.dialHost.Padding = new Padding(6, 6, 6, 0);
+        this.dialHost.Padding = new Padding(Theme.Px(6), Theme.Px(6), Theme.Px(6), Theme.Px(0));
         this.dialHost.Size = new Size(Theme.Px(460), Theme.Px(210));
         this.dialHost.TabIndex = 2;
         this.dialTable.Controls.Add(this.downloadDial, 0, 0);
@@ -225,7 +225,7 @@ public partial class MainForm : Form
         this.reportHost.Controls.Add(this.statPeak);
         this.reportHost.Dock = DockStyle.Top;
         this.reportHost.Name = "reportHost";
-        this.reportHost.Padding = new Padding(14, 8, 14, 4);
+        this.reportHost.Padding = new Padding(Theme.Px(14), Theme.Px(8), Theme.Px(14), Theme.Px(4));
         this.reportHost.Size = new Size(Theme.Px(460), Theme.Px(88));
         this.reportHost.TabIndex = 3;
         //
@@ -268,7 +268,7 @@ public partial class MainForm : Form
         // pixel rather than leaving a dead gap beneath the dials.
         this.graphHost.Dock = DockStyle.Fill;
         this.graphHost.Name = "graphHost";
-        this.graphHost.Padding = new Padding(14, 4, 14, 6);
+        this.graphHost.Padding = new Padding(Theme.Px(14), Theme.Px(4), Theme.Px(14), Theme.Px(6));
         this.graphHost.Size = new Size(Theme.Px(460), Theme.Px(148));
         this.graphHost.TabIndex = 4;
         //
@@ -281,7 +281,7 @@ public partial class MainForm : Form
         this.graphCaption.ForeColor = Theme.TextSecondary;
         this.graphCaption.Location = new Point(Theme.Px(14), Theme.Px(4));
         this.graphCaption.Name = "graphCaption";
-        this.graphCaption.Padding = new Padding(0, 2, 0, 3);
+        this.graphCaption.Padding = new Padding(Theme.Px(0), Theme.Px(2), Theme.Px(0), Theme.Px(3));
         this.graphCaption.Size = new Size(Theme.Px(120), Theme.Px(18));
         this.graphCaption.TabIndex = 0;
         this.graphCaption.Text = "Live traffic";
@@ -295,7 +295,7 @@ public partial class MainForm : Form
         this.graphScaleLabel.ForeColor = Theme.TextDisabled;
         this.graphScaleLabel.Location = new Point(Theme.Px(292), Theme.Px(6));
         this.graphScaleLabel.Name = "graphScaleLabel";
-        this.graphScaleLabel.Padding = new Padding(0, 2, 0, 3);
+        this.graphScaleLabel.Padding = new Padding(Theme.Px(0), Theme.Px(2), Theme.Px(0), Theme.Px(3));
         this.graphScaleLabel.Size = new Size(Theme.Px(154), Theme.Px(16));
         this.graphScaleLabel.TabIndex = 1;
         this.graphScaleLabel.Text = "peak 0 B/s";

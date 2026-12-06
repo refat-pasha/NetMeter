@@ -228,7 +228,7 @@ internal static class Theme
     /// </remarks>
     public static Color GetTrackColor() => Color.FromArgb(44, 54, 71);
 
-    /// <summary>Blends two colours; <paramref name="amount"/> of 0 keeps <paramref name="from"/>.</param>
+    /// <summary>Blends two colours; <paramref name="amount"/> of 0 keeps <paramref name="from"/>.</summary>
     public static Color Blend(Color from, Color to, double amount)
     {
         amount = Math.Clamp(amount, 0d, 1d);
@@ -274,7 +274,10 @@ internal static class Theme
         }
     }
 
-    /// <summary>Frees all app fonts' GDI handles. Called once from the entry point.</summary>
+    /// <summary>
+    /// Frees all app fonts' GDI handles — and the font families they were built from —
+    /// called once from the entry point.
+    /// </summary>
     public static void DisposeResources()
     {
         CaptionFont.Dispose();
@@ -292,6 +295,24 @@ internal static class Theme
         BodyFont.Dispose();
         SmallFont.Dispose();
         TinyFont.Dispose();
+
+        // The families are GDI+ resources too: a FontFamily wraps a native family
+        // handle just as a Font wraps a native font, so leaving them to finalizers
+        // is the same leak at one remove.
+        if (ResolvedFont.IsValueCreated)
+        {
+            ResolvedFont.Value.Dispose();
+        }
+
+        if (ResolvedDisplayFont.IsValueCreated)
+        {
+            ResolvedDisplayFont.Value.Dispose();
+        }
+
+        if (ResolvedSemiboldFont.IsValueCreated)
+        {
+            ResolvedSemiboldFont.Value.Dispose();
+        }
     }
 }
 

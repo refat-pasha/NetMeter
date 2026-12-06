@@ -1,12 +1,13 @@
 <#
 .SYNOPSIS
-    Draws build\NetMeter.ico: the app's mark at the sizes Windows actually asks for.
+    Draws build\NetMeter.ico: the app's mark as one 64px image.
 
 .DESCRIPTION
     The icon is generated rather than checked in as an opaque binary so it stays in step
-    with the colours in Theme.cs, and so its construction is reviewable. Windows asks for
-    16, 24, 32, 48, 64 and 256 and will happily upscale whatever it is not given, which
-    is how small shell icons end up looking like a smeared large one.
+    with the colours in Theme.cs, and so its construction is reviewable. One size is
+    written on purpose: Windows scales whatever it is not given, and a single 64px image
+    stays readable at the small sizes while keeping the container readable by every
+    tool on the machine.
 
     The mark is the same idea as the tray icon: a download arrow and an upload arrow, in
     the app's own green and purple, on the app's dark surface.
@@ -27,9 +28,9 @@ if (-not $OutputPath) {
 
 Add-Type -AssemblyName System.Drawing
 
-# Kept in step with Theme.cs.
-$Surface  = [System.Drawing.Color]::FromArgb(24, 27, 34)
-$Download = [System.Drawing.Color]::FromArgb(74, 222, 128)
+# Kept in step with Theme.cs (Surface, Download, Upload).
+$Surface  = [System.Drawing.Color]::FromArgb(24, 30, 40)
+$Download = [System.Drawing.Color]::FromArgb(74, 222, 152)
 $Upload   = [System.Drawing.Color]::FromArgb(167, 139, 250)
 
 function New-Mark([int] $size) {
@@ -155,14 +156,15 @@ try {
 finally {
     $bitmap.Dispose()
 
-    # The handle came from GetHicon, so it belongs to GDI and is ours to destroy. Leaking
-    # one per run only shows up as a handle-count climb in a long-lived host, which is
-    # exactly the sort of thing nobody notices until they do.
-    Add-Type -Namespace NetMeter.Icon -Name Gdi -MemberDefinition '
-        [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr handle);
+    # The handle came from GetHicon, so it is an icon handle and is ours to destroy -
+    # with DestroyIcon, not DeleteObject: icon handles are not GDI objects, and
+    # DeleteObject refuses them, so the old call returned false and leaked the handle
+    # while the comment claimed it was being freed.
+    Add-Type -Namespace NetMeter.Icon -Name User32 -MemberDefinition '
+        [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr handle);
     '
 
-    [void][NetMeter.Icon.Gdi]::DeleteObject($handle)
+    [void][NetMeter.Icon.User32]::DestroyIcon($handle)
 }
 
 Write-Host ("Wrote {0} ({1:N0} bytes, {2}x{2})." -f $OutputPath, (Get-Item $OutputPath).Length, $size) -ForegroundColor Green

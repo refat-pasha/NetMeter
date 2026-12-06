@@ -132,11 +132,18 @@ public sealed class CompactMeterControl : Control
         }
 
         var now = Environment.TickCount;
+        var screen = Cursor.Position;
 
-        // A second press inside the system double-click interval is a double-click, and
-        // nothing is dragged. Comparing timestamps rather than relying on WM_LBUTTONDBLCLK
-        // is what lets the same surface be both a drag handle and a double-click target.
-        if (now - _lastPressTicks <= SystemInformation.DoubleClickTime)
+        // A second press inside the system double-click interval — and within the
+        // system double-click distance, which a timestamp alone ignores — is a
+        // double-click, and nothing is dragged. Comparing timestamps rather than
+        // relying on WM_LBUTTONDBLCLK is what lets the same surface be both a drag
+        // handle and a double-click target.
+        var withinTime = now - _lastPressTicks >= 0 && now - _lastPressTicks <= SystemInformation.DoubleClickTime;
+        var withinDistance = Math.Abs(screen.X - _pressScreen.X) <= SystemInformation.DoubleClickSize.Width
+            && Math.Abs(screen.Y - _pressScreen.Y) <= SystemInformation.DoubleClickSize.Height;
+
+        if (_lastPressTicks != 0 && withinTime && withinDistance)
         {
             _lastPressTicks = 0;
             _dragging = false;
@@ -149,7 +156,7 @@ public sealed class CompactMeterControl : Control
         }
 
         _lastPressTicks = now;
-        _pressScreen = Cursor.Position;
+        _pressScreen = screen;
         _dragging = false;
         _moved = false;
 
@@ -181,6 +188,12 @@ public sealed class CompactMeterControl : Control
 
                 _dragging = true;
                 _moved = true;
+
+                // A drag is not the first half of a double-click: press, drag, release,
+                // press again inside the interval used to read as one, and the bar would
+                // restore the full window instead of starting the second drag.
+                _lastPressTicks = 0;
+
                 DragStarted?.Invoke(this, EventArgs.Empty);
             }
 
@@ -201,6 +214,7 @@ public sealed class CompactMeterControl : Control
             if (_dragging)
             {
                 _dragging = false;
+                _lastPressTicks = 0;
                 DragEnded?.Invoke(this, EventArgs.Empty);
             }
 
@@ -237,6 +251,22 @@ public sealed class CompactMeterControl : Control
     /// <summary>Whether the last press moved far enough to count as a drag.</summary>
     [DefaultValue(false)]
     public bool HasMoved => _moved;
+
+    /// <summary>
+    /// Disposes the tooltip along with the control. A <see cref="ToolTip"/> owns a native
+    /// window that outlives the control it is attached to, so leaving it to the finalizer
+    /// leaks that window for the lifetime of the process.
+    /// </summary>
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            ToolTip?.Dispose();
+            ToolTip = null;
+        }
+
+        base.Dispose(disposing);
+    }
 
     protected override void OnPaint(PaintEventArgs e)
     {

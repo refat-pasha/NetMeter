@@ -90,9 +90,13 @@ public static class ByteFormatter
     }
 
     /// <summary>
-    /// Formats a rate for a compact readout, switching to bits per second above 1 MB/s
-    /// where that is the unit people quote for a connection.
+    /// Formats a rate for a compact readout, showing two decimals above 100 KB/s
+    /// where the extra digit is what separates "11.9 MB/s" from "11.90-something".
     /// </summary>
+    /// <remarks>
+    /// Still bytes per second at every size: the compact readout matches the main
+    /// window's units rather than switching to bits, so the two never disagree.
+    /// </remarks>
     public static string FormatSpeed(double bytesPerSecond)
     {
         if (!double.IsFinite(bytesPerSecond) || bytesPerSecond <= 0)
@@ -100,8 +104,8 @@ public static class ByteFormatter
             return "0 B/s";
         }
 
-        // Below ~100 KB/s, per-second bytes read more naturally; above it, link speeds are
-        // quoted in megabits, so switch to match how a user thinks about their connection.
+        // Below ~100 KB/s one decimal reads more naturally; above it the extra digit is
+        // worth its width, since "11.9 MB/s" and "11.98 MB/s" are different experiences.
         return bytesPerSecond < 100 * 1024
             ? FormatRate(bytesPerSecond)
             : FormatRate(bytesPerSecond, 2);

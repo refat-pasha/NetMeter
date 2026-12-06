@@ -178,9 +178,6 @@ internal static partial class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool ShowWindow(nint hWnd, int nCmdShow);
 
-    // A char array needs the generated marshaller disabled, so the buffer is passed as a span:
-// GetClassNameW writes UTF-16 directly, and the span is the one shape the source generator
-// can blit without a marshalling context.
     // The ANSI entry point with a byte buffer, rather than the wide one with a char buffer.
     // char is not blittable, and the LibraryImport source generator refuses to marshal it
     // without the whole assembly opting out of runtime marshalling — a poor trade for one

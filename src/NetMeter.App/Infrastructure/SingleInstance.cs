@@ -100,7 +100,7 @@ internal sealed class SingleInstance : IDisposable
         })
         {
             IsBackground = true,
-            Name = "DiskMeter activation listener",
+            Name = "NetMeter activation listener",
         };
 
         _waiter.Start();

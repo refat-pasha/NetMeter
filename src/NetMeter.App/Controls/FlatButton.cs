@@ -121,7 +121,7 @@ public sealed class FlatButton : Control, IButtonControl
 
         var bounds = new Rectangle(0, 0, Width, Height);
 
-        using (var backgroundPath = CreateRoundedPath(bounds, 6))
+        using (var backgroundPath = CreateRoundedPath(bounds, Theme.Px(6)))
         {
             using var backgroundBrush = new SolidBrush(GetFillColor());
             graphics.FillPath(backgroundBrush, backgroundPath);

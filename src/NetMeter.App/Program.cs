@@ -30,9 +30,11 @@ internal static class Program
 
         AppLog.Info("Net Meter starting.");
 
+        TrayAppContext? context = null;
+
         try
         {
-            var context = new TrayAppContext();
+            context = new TrayAppContext();
 
             instance.WatchForActivationRequests(context.ShowMainWindow);
 
@@ -45,7 +47,12 @@ internal static class Program
         catch (Exception failure)
         {
             // A startup failure is unrecoverable, so report it and stop rather than
-            // leaving a dead tray icon behind.
+            // leaving a dead tray icon behind. The context is disposed first: its
+            // constructor already put the icon in the notification area, and an
+            // exception here would otherwise leave it hovering there over a dead
+            // process until the user brushed the mouse past it.
+            context?.Dispose();
+
             AppLog.Error("Net Meter failed during startup and will now exit.", failure);
 
             MessageBox.Show(

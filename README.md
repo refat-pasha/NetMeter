@@ -61,7 +61,7 @@ other copy of the app.
 ```
 
 This publishes the standalone exe and then compiles it into
-`dist\installer\NetMeter-1.0.0-setup.exe` with [Inno Setup](https://jrsoftware.org/isdocs.php),
+`dist\installer\NetMeter-1.1.0-setup.exe` with [Inno Setup](https://jrsoftware.org/isdocs.php),
 a per-user install available through the package manager:
 
 ```powershell
@@ -99,7 +99,7 @@ that only half the tools on a machine can read, for sharpness nobody would notic
 | **Traffic graph** | Scrolling download/upload trace with an auto-scaled axis |
 | **Daily totals** | Downloaded, uploaded and peak speed for the day, from stored history |
 | **History window** | Day-by-day bars over 7, 30 or 90 days, with totals, daily average and busiest day |
-| **Download limits** | Optional daily and monthly allowances, warned about when passed |
+| **Download limits** | Optional daily and monthly allowances, warned about when passed. A "day" is your calendar day — the allowance and the "Downloaded today" card run from local midnight, not UTC midnight |
 | **Tray icon** | Live arrows in the notification area, rebuilt as rates change |
 | **History** | Per-minute buckets in SQLite, pruned on a configurable retention |
 | **Settings** | Sampling, graph window, limits, retention, notifications, start-at-sign-in |
@@ -111,15 +111,15 @@ the chart button in the main window's header.
 ## Layout of the solution
 
 ```
-du-meter-clone/
+NetMeter/
 ├── NetMeter.slnx
 ├── src/
 │   ├── NetMeter.Core/      no UI, no WinForms: probe adapters, compute rates, poll
 │   ├── NetMeter.Data/      EF Core + SQLite history store
 │   └── NetMeter.App/       WinForms front end: gauges, graph, tray, settings
 └── tests/
-    ├── NetMeter.Core.Tests/  116 tests: formatting, rates, monitor, settings
-    └── NetMeter.App.Tests/    45 tests: forms build, layout at every scale, settings, Win32
+    ├── NetMeter.Core.Tests/  127 tests: formatting, rates, monitor, settings
+    └── NetMeter.App.Tests/    160 tests: forms build, layout at every scale, settings, Win32
 ```
 
 The layering follows the Clean Architecture style used by the other projects in this
@@ -217,7 +217,7 @@ still listed, because that is a real connection.
 ## Verifying it
 
 ```powershell
-dotnet test            # 193 tests
+dotnet test            # 287 tests
 ```
 
 The App tests run on a dedicated STA thread (`StaRunner`), because WinForms controls must be
@@ -229,6 +229,10 @@ a control that draws perfectly, and a control that draws a solid block looks ide
 that draws nothing. Asserting on that image proves nothing either way. The layout tests
 compare actual control bounds against the client area at 100%, 125%, 150% and 200%, which is
 deterministic and catches what a picture cannot.
+
+GitHub Actions runs the same thing on every push and pull request: `.github/workflows/ci.yml`
+builds and tests the solution on a Windows runner, then publishes the standalone exe with
+`build\Publish-Standalone.ps1` and attaches it to the run as an artifact.
 
 To see the running app in a screenshot:
 

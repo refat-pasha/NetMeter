@@ -146,7 +146,7 @@ public sealed class TrafficHistoryStoreTests : IDisposable
                               Bucket(At(9, 1), 3_000_000, 4_000_000, 900_000, 450_000));
 
         var totals = await _store.GetTotalsAsync("wifi", At(0), At(23, 59));
-        var daily = await _store.GetDailyTotalsAsync("wifi", At(0), At(23, 59));
+        var daily = await _store.GetDailyTotalsAsync("wifi", At(0), At(23, 59), TimeSpan.Zero);
         var peak = await _store.GetPeakRatesAsync("wifi", At(0), At(23, 59));
 
         Assert.Equal(4_000_000, totals.BytesReceived);
@@ -193,5 +193,90 @@ public sealed class TrafficHistoryStoreTests : IDisposable
 
         Assert.Equal(555_000, peak.MaxReceivedBps, 3);
         Assert.Equal(666_000, peak.MaxSentBps, 3);
+    }
+
+    [Fact]
+    public async Task Daily_totals_follow_the_day_boundary_offset()
+    {
+        // Two buckets on the same UTC day that fall on different days at UTC+6: 05:00
+        // UTC is 11:00 local on the 16th, and 20:00 UTC is 02:00 local on the 17th — so
+        // grouping by the offset must split them, with each day starting at local
+        // midnight expressed in UTC (18:00 the evening before).
+        await Record("wifi", Bucket(At(5, 0), 100, 0), Bucket(At(20, 0), 200, 0));
+
+        var daily = await _store.GetDailyTotalsAsync("wifi", At(0), At(23, 59), TimeSpan.FromHours(6));
+
+        Assert.Equal(2, daily.Count);
+        Assert.Equal(new DateTimeOffset(2026, 10, 15, 18, 0, 0, TimeSpan.Zero), daily[0].PeriodStartUtc);
+        Assert.Equal(100, daily[0].BytesReceived);
+        Assert.Equal(new DateTimeOffset(2026, 10, 16, 18, 0, 0, TimeSpan.Zero), daily[1].PeriodStartUtc);
+        Assert.Equal(200, daily[1].BytesReceived);
+    }
+
+    [Fact]
+    public async Task Daily_totals_still_group_by_utc_when_the_offset_is_zero()
+    {
+        await Record("wifi", Bucket(At(5, 0), 100, 0), Bucket(At(20, 0), 200, 0));
+
+        var daily = await _store.GetDailyTotalsAsync("wifi", At(0), At(23, 59), TimeSpan.Zero);
+
+        var day = Assert.Single(daily);
+        Assert.Equal(new DateTimeOffset(2026, 10, 16, 0, 0, 0, TimeSpan.Zero), day.PeriodStartUtc);
+        Assert.Equal(300, day.BytesReceived);
+    }
+
+    [Fact]
+    public async Task Opening_an_older_database_heals_its_duplicate_minutes()
+    {
+        // A database from an older build: a plain index, and two rows for one minute —
+        // the damage the store's old read-then-write race could do, double-counted by
+        // every total from then on. Built by hand, because the store itself can no
+        // longer produce it.
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        _context.Dispose();
+
+        var path = Path.Combine(_directory, "legacy.db");
+
+        using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path}"))
+        {
+            connection.Open();
+
+            using var schema = connection.CreateCommand();
+            schema.CommandText =
+                """
+                CREATE TABLE TrafficBuckets (
+                    Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ScopeId TEXT NOT NULL,
+                    MinuteUtcMs INTEGER NOT NULL,
+                    BytesReceived INTEGER NOT NULL,
+                    BytesSent INTEGER NOT NULL,
+                    MaxReceivedBps REAL NOT NULL,
+                    MaxSentBps REAL NOT NULL,
+                    AverageReceivedBps REAL NOT NULL,
+                    AverageSentBps REAL NOT NULL
+                );
+                CREATE INDEX IX_TrafficBuckets_ScopeId_MinuteUtcMs
+                    ON TrafficBuckets (ScopeId, MinuteUtcMs);
+                INSERT INTO TrafficBuckets
+                    (ScopeId, MinuteUtcMs, BytesReceived, BytesSent, MaxReceivedBps, MaxSentBps, AverageReceivedBps, AverageSentBps)
+                VALUES
+                    ('wifi', 1799136000000, 100, 0, 1, 1, 1, 1),
+                    ('wifi', 1799136000000, 100, 0, 1, 1, 1, 1);
+                """;
+            schema.ExecuteNonQuery();
+        }
+
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+
+        using var upgradedContext = TrafficDbContextFactory.Create(path);
+        var upgraded = new TrafficHistoryStore(upgradedContext);
+
+        await upgraded.InitializeAsync();
+
+        var totals = await upgraded.GetTotalsAsync(
+            "wifi", DateTimeOffset.MinValue, DateTimeOffset.MaxValue);
+
+        // The duplicate minute counts once, not twice.
+        Assert.Equal(100, totals.BytesReceived);
     }
 }

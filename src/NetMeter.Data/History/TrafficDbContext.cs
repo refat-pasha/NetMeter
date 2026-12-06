@@ -28,8 +28,13 @@ public sealed class TrafficDbContext : DbContext
                 .HasMaxLength(64);
 
             // Every chart and report query filters by scope and walks back in time, so
-            // this is the index that matters.
-            entity.HasIndex(static bucket => new { bucket.ScopeId, bucket.MinuteUtcMs });
+            // this is the index that matters — and it is unique, because the store's
+            // upsert is a read-then-write and one row per (scope, minute) must hold even
+            // if two writes ever race. The name is fixed so InitializeAsync can replace
+            // the plain index that older databases carry with this one.
+            entity.HasIndex(static bucket => new { bucket.ScopeId, bucket.MinuteUtcMs })
+                .HasDatabaseName("IX_TrafficBuckets_ScopeId_MinuteUtcMs")
+                .IsUnique();
         });
 
         base.OnModelCreating(modelBuilder);

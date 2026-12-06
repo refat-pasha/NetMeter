@@ -67,7 +67,7 @@ public class LayoutTests
                 new HistoryTests.FakeHistoryStore(),
                 () => "all",
                 static () => new DateTimeOffset(2026, 10, 30, 0, 0, 0, TimeSpan.Zero),
-                static () => 90);
+                static () => 90, TimeZoneInfo.Utc);
 
             foreach (var form in new Form[] { mainForm, settingsForm, historyForm })
             {
@@ -92,7 +92,7 @@ public class LayoutTests
                 new HistoryTests.FakeHistoryStore(),
                 () => "all",
                 static () => new DateTimeOffset(2026, 10, 30, 0, 0, 0, TimeSpan.Zero),
-                static () => 90);
+                static () => 90, TimeZoneInfo.Utc);
 
             form.CreateControl();
 
@@ -177,7 +177,7 @@ public class LayoutTests
                 new HistoryTests.FakeHistoryStore(),
                 () => "all",
                 static () => new DateTimeOffset(2026, 10, 30, 0, 0, 0, TimeSpan.Zero),
-                static () => 90);
+                static () => 90, TimeZoneInfo.Utc);
 
             form.Show();
             form.PerformLayout();

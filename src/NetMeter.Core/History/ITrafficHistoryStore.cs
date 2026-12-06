@@ -29,11 +29,19 @@ public interface ITrafficHistoryStore
         DateTimeOffset toUtc,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Returns daily totals for a scope, for the day-by-day report.</summary>
+    /// <summary>
+    /// Returns daily totals for a scope, for the day-by-day report.
+    /// </summary>
+    /// <param name="dayStartOffset">
+    /// The UTC offset whose midnight the day boundaries fall on, so a "day" is the
+    /// user's calendar day rather than the UTC one. <see cref="TimeSpan.Zero"/> groups
+    /// by the UTC day.
+    /// </param>
     Task<IReadOnlyList<DatedTraffic>> GetDailyTotalsAsync(
         string scopeId,
         DateTimeOffset fromUtc,
         DateTimeOffset toUtc,
+        TimeSpan dayStartOffset,
         CancellationToken cancellationToken = default);
 
     /// <summary>

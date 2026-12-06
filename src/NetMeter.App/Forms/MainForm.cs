@@ -26,11 +26,28 @@ public partial class MainForm : Form
     private double _peakDownload;
     private double _peakUpload;
 
-    public MainForm()
+    /// <summary>
+    /// The zone whose calendar day "today" means. Injectable so tests can pin it;
+    /// the app itself runs on the local zone, so "today" starts at the user's
+    /// midnight rather than UTC's — for anyone outside UTC, a UTC "today" quietly
+    /// moved six hours of their evening into the previous day's figures.
+    /// </summary>
+    private readonly TimeZoneInfo _dayZone;
+
+    public MainForm(TimeZoneInfo? dayZone = null)
     {
+        _dayZone = dayZone ?? TimeZoneInfo.Local;
+
         InitializeComponent();
         ApplyChrome();
         ConfigureTopmostTimer();
+    }
+
+    /// <summary>The start of the current day in <see cref="_dayZone"/>, as a UTC instant.</summary>
+    private DateTimeOffset StartOfTodayUtc()
+    {
+        var today = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, _dayZone).Date;
+        return TimeZoneInfo.ConvertTimeToUtc(today, _dayZone);
     }
 
     /// <summary>The bands of the full view, hidden as a group in compact mode.</summary>
@@ -106,7 +123,6 @@ public partial class MainForm : Form
         _ = RestorePeakAsync();
 
         monitor.Sampled += OnSampled;
-        monitor.QuotaExceeded += OnQuotaExceeded;
     }
 
     /// <summary>Detaches from the monitor so its background loop stops updating a closing form.</summary>
@@ -115,7 +131,6 @@ public partial class MainForm : Form
         if (_monitor is not null)
         {
             _monitor.Sampled -= OnSampled;
-            _monitor.QuotaExceeded -= OnQuotaExceeded;
             _monitor = null;
         }
     }
@@ -175,6 +190,8 @@ public partial class MainForm : Form
 
     private void ApplyChrome()
     {
+        // A one PHYSICAL pixel frame at every scale, as the shape tests pin: a border
+        // this thin is a hairline, and hairlines stay one pixel wide on a 4K display.
         Padding = new Padding(1);
         _fullViewPadding = Padding;
 
@@ -241,37 +258,8 @@ public partial class MainForm : Form
         _scopeId = tick.ScopeId;
         _rates = tick.Rates;
 
-        // The adapter list can change as cards come and go, so re-feed the picker. It only
-        // raises its own event when the selection genuinely differs.
-        interfacePicker.SetInterfaces(_monitor?.GetKnownInterfaces() ?? [], ResolveSelectedId());
-
         AppendSample(tick.Rates);
         RenderAll();
-    }
-
-    private void OnQuotaExceeded(object? sender, QuotaAlert alert)
-    {
-        if (IsDisposed || !IsHandleCreated)
-        {
-            return;
-        }
-
-        if (InvokeRequired)
-        {
-            BeginInvoke(new Action(() => OnQuotaExceeded(sender, alert)));
-            return;
-        }
-
-        var period = alert.Period == QuotaPeriod.Daily ? "today" : "this month";
-
-        MessageBox.Show(
-            this,
-            $"You have downloaded {ByteFormatter.Format(alert.BytesReceived)} {period}, "
-            + $"which passes the {ByteFormatter.Format(alert.QuotaBytes)} limit you set.\n\n"
-            + "Raise or disable the limit in Settings.",
-            "Net Meter",
-            MessageBoxButtons.OK,
-            MessageBoxIcon.Information);
     }
 
     private string? ResolveSelectedId() =>
@@ -326,8 +314,12 @@ public partial class MainForm : Form
 
     private void RenderPicker()
     {
-        // Kept separate from OnSampled so a re-render does not feed the list again.
-        interfacePicker.SetInterfaces(_monitor?.GetKnownInterfaces() ?? [], ResolveSelectedId());
+        // Fed from the traffic the tick already carried rather than a fresh adapter
+        // enumeration: re-reading every network card on the UI thread, once a second
+        // forever, is tens of milliseconds of stall the tick's own data makes pointless.
+        interfacePicker.SetInterfaces(
+            _traffic.Select(static traffic => traffic.Interface).ToList(),
+            ResolveSelectedId());
     }
 
     private void RenderDials()
@@ -398,7 +390,7 @@ public partial class MainForm : Form
         {
             try
             {
-                var startOfDay = new DateTimeOffset(DateTimeOffset.UtcNow.UtcDateTime.Date, TimeSpan.Zero);
+                var startOfDay = StartOfTodayUtc();
                 var totalsTask = _historyStore.GetTotalsAsync(_scopeId, startOfDay, DateTimeOffset.UtcNow);
                 totalsTask.Wait(TimeSpan.FromMilliseconds(400));
 
@@ -494,15 +486,23 @@ public partial class MainForm : Form
         }
 
         var scope = _scopeId;
-        var startOfDay = new DateTimeOffset(DateTimeOffset.UtcNow.UtcDateTime.Date, TimeSpan.Zero);
+        var startOfDay = StartOfTodayUtc();
 
         PeakRates stored;
 
         try
         {
+            // The store must exist before it can be read: on a first launch this read
+            // races the monitor's own InitializeAsync, and losing that race meant a
+            // "no such table" fault and a peak card that never seeded.
+            await _historyStore.InitializeAsync();
+
+            // No ConfigureAwait here: the continuation calls RenderReport, which touches
+            // controls, and must come back to the UI thread this method was started on.
+            // With the real store the await is genuinely asynchronous, so the ConfigureAwait
+            // that used to be here ran the render on a thread-pool thread.
             stored = await _historyStore
-                .GetPeakRatesAsync(scope, startOfDay, DateTimeOffset.UtcNow)
-                .ConfigureAwait(false);
+                .GetPeakRatesAsync(scope, startOfDay, DateTimeOffset.UtcNow);
         }
         catch (Exception failure)
         {
@@ -608,6 +608,14 @@ public partial class MainForm : Form
         // readout read as a rounded rectangle sitting inside a square outline.
         ApplyCompactShape();
 
+        // Entering from a hidden window (the tray menu's "Minimise to a small readout"
+        // after closing to the tray) must actually show the widget, or the menu item
+        // appears to do nothing. Without activation: the user has not asked for focus.
+        if (!Visible)
+        {
+            NativeMethods.ShowWithoutActivating(this);
+        }
+
         RenderCompact();
     }
 
@@ -702,6 +710,20 @@ public partial class MainForm : Form
         var top = Math.Clamp(wanted.Y, area.Top, Math.Max(area.Top, area.Bottom - Height));
 
         return new Point(left, top);
+    }
+
+    /// <summary>Keeps a remembered window rectangle inside the working area it overlaps.</summary>
+    private Rectangle ClampToWorkingArea(Rectangle wanted)
+    {
+        // FromRectangle rather than FromControl: at this moment the window is still the
+        // compact widget, which may sit on a different monitor from the one the full
+        // window remembers. If that monitor is gone, the nearest one wins.
+        var area = Screen.FromRectangle(wanted).WorkingArea;
+
+        var left = Math.Clamp(wanted.Left, area.Left, Math.Max(area.Left, area.Right - wanted.Width));
+        var top = Math.Clamp(wanted.Top, area.Top, Math.Max(area.Top, area.Bottom - wanted.Height));
+
+        return new Rectangle(left, top, wanted.Width, wanted.Height);
     }
 
     /// <summary>
@@ -811,7 +833,10 @@ public partial class MainForm : Form
         }
         else
         {
-            Bounds = _restoreBounds;
+            // Clamped rather than trusted: the monitor the full window lived on can be
+            // unplugged while the widget is compact, and a window with no taskbar button
+            // that lands off-screen is unreachable for good.
+            Bounds = ClampToWorkingArea(_restoreBounds);
         }
 
         _suppressPositionTracking = false;
@@ -872,7 +897,7 @@ public partial class MainForm : Form
 
     private void OnStatusStripPaint(object? sender, PaintEventArgs e)
     {
-        using var pen = new Pen(Theme.BorderSoft, 1f);
+        using var pen = new Pen(Theme.BorderSoft, Theme.Px(1f));
         e.Graphics.DrawLine(pen, 0, 0, statusStrip.Width, 0);
     }
 

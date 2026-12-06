@@ -22,9 +22,12 @@ public sealed class TrafficMonitor : IAsyncDisposable
     private readonly ISettingsStore _settingsStore;
     private readonly ITrafficHistoryStore _historyStore;
     private readonly IClock _clock;
+    private readonly TimeZoneInfo _timeZone;
 
     private readonly SemaphoreSlim _pollGate = new(1, 1);
     private readonly object _stateLock = new();
+    private readonly object _latestLock = new();
+    private readonly object _bucketLock = new();
     private readonly Dictionary<string, InterfaceTraffic> _latest = new(StringComparer.OrdinalIgnoreCase);
 
     // A minute bucket is accumulated in memory and flushed to the store once it closes,
@@ -34,6 +37,7 @@ public sealed class TrafficMonitor : IAsyncDisposable
 
     private CancellationTokenSource? _loopCancellation;
     private Task? _loopTask;
+    private DateTimeOffset _lastPrunedUtc;
     private bool _disposed;
 
     public TrafficMonitor(
@@ -41,12 +45,17 @@ public sealed class TrafficMonitor : IAsyncDisposable
         ISettingsStore settingsStore,
         ITrafficHistoryStore historyStore,
         IClock? clock = null,
-        NetMeterSettings? settings = null)
+        NetMeterSettings? settings = null,
+        TimeZoneInfo? timeZone = null)
     {
         _probe = probe ?? throw new ArgumentNullException(nameof(probe));
         _settingsStore = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
         _historyStore = historyStore ?? throw new ArgumentNullException(nameof(historyStore));
         _clock = clock ?? SystemClock.Instance;
+        // Quota periods are the user's calendar day and month: a "daily" allowance that
+        // ran 06:00 to 06:00 in UTC+6 quietly moved the evening's downloads into the
+        // previous quota day. Injectable so tests are not tied to the machine's zone.
+        _timeZone = timeZone ?? TimeZoneInfo.Local;
         _calculator = new TrafficCalculator(_clock);
 
         Settings = settings ?? settingsStore.Load();
@@ -182,6 +191,12 @@ public sealed class TrafficMonitor : IAsyncDisposable
             {
                 // Expected on shutdown.
             }
+            catch (Exception failure)
+            {
+                // A faulted loop must not turn the shutdown path into a crash; it is
+                // reported like every other monitor fault and the stop continues.
+                RaiseFault("Sampling loop", failure);
+            }
         }
 
         cancellation?.Dispose();
@@ -207,18 +222,32 @@ public sealed class TrafficMonitor : IAsyncDisposable
     }
 
     /// <summary>Returns the latest per-interface readings, online ones first.</summary>
-    public IReadOnlyList<InterfaceTraffic> GetLatest() =>
-        _latest.Values
+    public IReadOnlyList<InterfaceTraffic> GetLatest()
+    {
+        List<InterfaceTraffic> snapshot;
+
+        lock (_latestLock)
+        {
+            snapshot = _latest.Values.ToList();
+        }
+
+        return snapshot
             .Where(IsRealTraffic)
             .OrderByDescending(static traffic => traffic.Interface.IsUp)
             .ThenByDescending(static traffic => traffic.Interface.Kind == NetworkInterfaceKind.Ethernet)
             .ThenByDescending(static traffic => traffic.Interface.Kind == NetworkInterfaceKind.Wireless)
             .ThenBy(static traffic => traffic.Interface.DisplayName, StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
 
     /// <summary>Returns the latest reading for one interface, or null if it is not present.</summary>
-    public InterfaceTraffic? GetLatest(string interfaceId) =>
-        _latest.TryGetValue(interfaceId, out var traffic) ? traffic : null;
+    public InterfaceTraffic? GetLatest(string interfaceId)
+    {
+        lock (_latestLock)
+        {
+            return _latest.TryGetValue(interfaceId, out var traffic) ? traffic : null;
+        }
+    }
 
     /// <summary>Returns the adapters the machine has, deduplicated to one per physical card.</summary>
     public IReadOnlyList<InterfaceReading> GetKnownInterfaces() => _probe.ReadDistinct();
@@ -282,7 +311,22 @@ public sealed class TrafficMonitor : IAsyncDisposable
                     break;
                 }
 
-                await SampleOnceAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await SampleOnceAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (Exception failure)
+                {
+                    // One bad tick must not kill the loop silently: a subscriber that
+                    // throws (or an edge the defensive catches miss) would otherwise
+                    // leave the app frozen on its last reading with no sign of life.
+                    // The delay above paces the retry, so this cannot spin.
+                    RaiseFault("Sample", failure);
+                }
             }
         }
         catch (OperationCanceledException)
@@ -305,15 +349,25 @@ public sealed class TrafficMonitor : IAsyncDisposable
             return;
         }
 
-        foreach (var traffic in measured)
+        // Written on the sampling thread and read from the UI thread (the tray text, the
+        // picker), so the dictionary is guarded: a resize during a read can otherwise miss
+        // an entry or throw.
+        lock (_latestLock)
         {
-            _latest[traffic.Interface.Id] = traffic;
+            foreach (var traffic in measured)
+            {
+                _latest[traffic.Interface.Id] = traffic;
+            }
         }
 
         var selected = ResolveSelectedScope(measured);
         var completedAt = _clock.UtcNow;
 
         Record(selected, measured, completedAt);
+
+        // Retention is enforced while the app runs, not only at launch: a machine that
+        // stays up for weeks would otherwise grow the history table forever.
+        MaybePrune(completedAt);
 
         Sampled?.Invoke(this, new TrafficTick(
             completedAt,
@@ -423,19 +477,36 @@ public sealed class TrafficMonitor : IAsyncDisposable
             now.UtcDateTime.Ticks - (now.UtcDateTime.Ticks % BucketDuration.Ticks),
             TimeSpan.Zero);
 
-        if (!_openBuckets.TryGetValue(scopeId, out var builder))
-        {
-            builder = new BucketBuilder(minute);
-            _openBuckets[scopeId] = builder;
-        }
+        BucketBuilder builder;
 
-        // A gap in sampling long enough to cross a minute boundary is closed out and a new
-        // bucket started, so a bucket never spans an hour of traffic.
-        if (minute > builder.MinuteUtc)
+        lock (_bucketLock)
         {
-            _ = FlushBucketAsync(scopeId, builder, CancellationToken.None);
-            builder = new BucketBuilder(minute);
-            _openBuckets[scopeId] = builder;
+            _openBuckets.TryGetValue(scopeId, out var current);
+
+            if (current is not null && minute <= current.MinuteUtc)
+            {
+                builder = current;
+            }
+            else
+            {
+                // The closed bucket leaves the dictionary here, before the flush is
+                // fired. The flush used to remove it itself from a thread-pool
+                // continuation, which ran after the replacement below was stored and so
+                // deleted the live builder instead — silently losing the new minute's
+                // opening samples on every rollover.
+                if (current is not null)
+                {
+                    _openBuckets.Remove(scopeId);
+                    _ = FlushBucketAsync(scopeId, current, CancellationToken.None);
+                }
+
+                // The new bucket inherits the previous sample time, so the interval
+                // that straddles the minute boundary is credited with its real length
+                // rather than a flat second — with a ten-second poll that flat second
+                // otherwise threw away nine of every sixty.
+                builder = new BucketBuilder(minute, current?.LastSampleUtc);
+                _openBuckets[scopeId] = builder;
+            }
         }
 
         builder.Add(now, rates);
@@ -443,12 +514,22 @@ public sealed class TrafficMonitor : IAsyncDisposable
 
     private async Task FlushBucketsAsync(CancellationToken cancellationToken)
     {
-        foreach (var (scopeId, builder) in _openBuckets.ToList())
+        List<(string ScopeId, BucketBuilder Builder)> open;
+
+        lock (_bucketLock)
+        {
+            open = _openBuckets.Select(static pair => (pair.Key, pair.Value)).ToList();
+        }
+
+        // A snapshot, not an eviction. The builders keep accumulating for their minute
+        // and a later write replaces the snapshot, which is what makes flushing safe
+        // while the loop runs: evicting here would make the next sample start the same
+        // minute over from zero, and the replacing write would then erase the part of
+        // the minute already stored — the exact loss this flush exists to prevent.
+        foreach (var (scopeId, builder) in open)
         {
             await FlushBucketAsync(scopeId, builder, cancellationToken).ConfigureAwait(false);
         }
-
-        _openBuckets.Clear();
     }
 
     private async Task FlushBucketAsync(string scopeId, BucketBuilder builder, CancellationToken cancellationToken)
@@ -456,7 +537,6 @@ public sealed class TrafficMonitor : IAsyncDisposable
         try
         {
             await _historyStore.UpsertBucketAsync(scopeId, builder.Build(), cancellationToken).ConfigureAwait(false);
-            _openBuckets.Remove(scopeId);
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {
@@ -498,6 +578,18 @@ public sealed class TrafficMonitor : IAsyncDisposable
             return;
         }
 
+        // Keys from earlier periods of the same scope are dropped as the clock moves on:
+        // an always-on tray app must not accumulate one entry per scope per day forever,
+        // and scope ids churn as adapters and VPNs come and go.
+        foreach (var stale in _quotaNotified.Keys
+            .Where(existing => existing.Scope == scopeId
+                && existing.Period == period
+                && existing.PeriodStart < periodStart)
+            .ToList())
+        {
+            _quotaNotified.Remove(stale);
+        }
+
         long received;
         try
         {
@@ -525,7 +617,30 @@ public sealed class TrafficMonitor : IAsyncDisposable
 
     private async Task PruneAsync(CancellationToken cancellationToken)
     {
-        var cutoff = _clock.UtcNow.AddDays(-Settings.HistoryRetentionDays);
+        _lastPrunedUtc = _clock.UtcNow;
+
+        await PruneToAsync(_clock.UtcNow, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Re-prunes roughly hourly while the loop runs, so a machine that stays up for weeks
+    /// still honours its retention window instead of growing the history forever.
+    /// </summary>
+    private void MaybePrune(DateTimeOffset now)
+    {
+        if (now - _lastPrunedUtc < TimeSpan.FromHours(1))
+        {
+            return;
+        }
+
+        _lastPrunedUtc = now;
+
+        _ = PruneToAsync(now, CancellationToken.None);
+    }
+
+    private async Task PruneToAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var cutoff = now.AddDays(-Settings.HistoryRetentionDays);
 
         try
         {
@@ -540,11 +655,17 @@ public sealed class TrafficMonitor : IAsyncDisposable
     private void RaiseFault(string operation, Exception failure) =>
         Faulted?.Invoke(this, new MonitorFault(operation, failure));
 
-    private static DateTimeOffset StartOfDay(DateTimeOffset value) =>
-        new(value.UtcDateTime.Date, TimeSpan.Zero);
+    /// <summary>Midnight-to-midnight in the user's zone, expressed as a UTC instant.</summary>
+    private DateTimeOffset StartOfDay(DateTimeOffset value) =>
+        TimeZoneInfo.ConvertTimeToUtc(TimeZoneInfo.ConvertTime(value, _timeZone).Date, _timeZone);
 
-    private static DateTimeOffset StartOfMonth(DateTimeOffset value) =>
-        new DateTimeOffset(new DateTime(value.UtcDateTime.Year, value.UtcDateTime.Month, 1), TimeSpan.Zero);
+    /// <summary>The first of the month in the user's zone, expressed as a UTC instant.</summary>
+    private DateTimeOffset StartOfMonth(DateTimeOffset value)
+    {
+        var local = TimeZoneInfo.ConvertTime(value, _timeZone);
+
+        return TimeZoneInfo.ConvertTimeToUtc(new DateTime(local.Year, local.Month, 1), _timeZone);
+    }
 
     /// <inheritdoc />
     public async ValueTask DisposeAsync()
@@ -559,7 +680,12 @@ public sealed class TrafficMonitor : IAsyncDisposable
         await StopAsync().ConfigureAwait(false);
 
         _pollGate.Dispose();
-        _latest.Clear();
+
+        lock (_latestLock)
+        {
+            _latest.Clear();
+        }
+
         _openBuckets.Clear();
         _quotaNotified.Clear();
 
@@ -582,12 +708,28 @@ public sealed class TrafficMonitor : IAsyncDisposable
         private double _maxSentBps;
         private DateTimeOffset? _lastSampleUtc;
 
-        public BucketBuilder(DateTimeOffset minuteUtc)
+        public BucketBuilder(DateTimeOffset minuteUtc, DateTimeOffset? previousSampleUtc = null)
         {
             MinuteUtc = minuteUtc;
+            _lastSampleUtc = previousSampleUtc;
         }
 
         public DateTimeOffset MinuteUtc { get; }
+
+        /// <summary>
+        /// When the previous sample landed, carried across a minute rollover so the
+        /// boundary interval is credited with its real length rather than a flat second.
+        /// </summary>
+        public DateTimeOffset? LastSampleUtc
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _lastSampleUtc;
+                }
+            }
+        }
 
         public void Add(DateTimeOffset now, TrafficRates rates)
         {
@@ -618,13 +760,21 @@ public sealed class TrafficMonitor : IAsyncDisposable
             }
         }
 
-        public TrafficBucket Build() => new(
-            MinuteUtc,
-            (long)Math.Round(_receivedBytes),
-            (long)Math.Round(_sentBytes),
-            _maxReceivedBps,
-            _maxSentBps,
-            _samples == 0 ? 0d : _receivedSum / _samples,
-            _samples == 0 ? 0d : _sentSum / _samples);
+        public TrafficBucket Build()
+        {
+            // Locked like Add: a snapshot flush can build while the sampling thread adds,
+            // and the accumulators must not be read mid-update.
+            lock (_gate)
+            {
+                return new TrafficBucket(
+                    MinuteUtc,
+                    (long)Math.Round(_receivedBytes),
+                    (long)Math.Round(_sentBytes),
+                    _maxReceivedBps,
+                    _maxSentBps,
+                    _samples == 0 ? 0d : _receivedSum / _samples,
+                    _samples == 0 ? 0d : _sentSum / _samples);
+            }
+        }
     }
 }

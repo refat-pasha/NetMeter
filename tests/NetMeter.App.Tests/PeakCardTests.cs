@@ -71,12 +71,15 @@ public class PeakCardTests
     {
         var store = new HistoryTests.FakeHistoryStore { Peaks = peaks };
 
+        // Both zone seams pinned to UTC, so "midnight" in the assertions below is a
+        // value the test chose rather than one inherited from the machine's zone.
         var monitor = new TrafficMonitor(
             new NetworkInterfaceProbe(),
             new FakeSettingsStore(),
-            store);
+            store,
+            timeZone: TimeZoneInfo.Utc);
 
-        var form = new Forms.MainForm();
+        var form = new Forms.MainForm(TimeZoneInfo.Utc);
         form.Attach(monitor, store);
 
         return (form, monitor, store);

@@ -179,7 +179,7 @@ try {
         Write-Output "BAND ${i}: $path  (design y=$($i * $bandH), height $bh)"
     }
 
-    $errors = Join-Path $env:APPDATA "DiskMeter\disk-meter.log"
+    $errors = Join-Path $env:APPDATA "NetMeter\netmeter.log"
     if (Test-Path $errors) {
         $tail = Get-Content $errors -Tail 4
         Write-Output "--- log tail ---"

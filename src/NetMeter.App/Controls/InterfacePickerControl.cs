@@ -312,12 +312,12 @@ public sealed class InterfacePickerControl : Control
 
     private static void DrawChevron(Graphics graphics, Color colour, PointF centre)
     {
-        using var pen = new Pen(colour, 1.75f);
+        using var pen = new Pen(colour, Theme.Px(1.75f));
 
         var size = Theme.Px(4f);
 
-        graphics.DrawLine(pen, centre.X - size, centre.Y - 1.5f, centre.X, centre.Y + size - 1.5f);
-        graphics.DrawLine(pen, centre.X, centre.Y + size - 1.5f, centre.X + size, centre.Y - 1.5f);
+        graphics.DrawLine(pen, centre.X - size, centre.Y - Theme.Px(1.5f), centre.X, centre.Y + size - Theme.Px(1.5f));
+        graphics.DrawLine(pen, centre.X, centre.Y + size - Theme.Px(1.5f), centre.X + size, centre.Y - Theme.Px(1.5f));
     }
 
     private static GraphicsPath Rounded(Rectangle bounds, float radius)

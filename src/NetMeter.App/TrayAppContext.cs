@@ -16,8 +16,8 @@ internal sealed class TrayAppContext : ApplicationContext
     private readonly NotifyIcon _trayIcon;
     private readonly TrayIconUpdater _trayIconUpdater;
     private readonly MainForm _mainForm;
-    private SettingsForm? _settingsForm;
     private HistoryForm? _historyForm;
+    private bool _settingsDialogOpen;
     private bool _exiting;
 
     public TrayAppContext()
@@ -45,7 +45,7 @@ internal sealed class TrayAppContext : ApplicationContext
         _trayIcon.BalloonTipClicked += OnTrayBalloonClicked;
         _trayIcon.ContextMenuStrip = BuildTrayMenu();
 
-        _trayIconUpdater = new TrayIconUpdater(_trayIcon, 32);
+        _trayIconUpdater = new TrayIconUpdater(_trayIcon, Theme.Px(32));
 
         _mainForm.Attach(_root.Monitor, _root.HistoryStore);
 
@@ -283,66 +283,84 @@ internal sealed class TrayAppContext : ApplicationContext
 
     private void ShowSettings()
     {
-        if (_settingsForm is { IsDisposed: false })
+        // The dialog is modal, but the tray menu stays clickable while it is up. Without
+        // the flag, a second "Settings" stacked a second dialog on the first, and
+        // whichever was OK'd last silently overwrote the other's edits.
+        if (_settingsDialogOpen)
         {
-            _settingsForm.ShowAndRaise();
             return;
         }
 
         var form = new SettingsForm(_root.Settings);
 
-        form.StartupPreferenceChanged += (_, enable) =>
-        {
-            var applied = StartupManager.SetStartup(enable);
+        _settingsDialogOpen = true;
 
-            if (!applied)
+        try
+        {
+            form.StartupPreferenceChanged += (_, enable) =>
             {
-                MessageBox.Show(
-                    form,
-                    "Windows would not let Net Meter change its startup entry.\n\n"
-                    + "Try again, or check with your administrator if this machine is managed.",
-                    "Net Meter",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Warning);
+                var applied = StartupManager.SetStartup(enable);
+
+                if (!applied)
+                {
+                    MessageBox.Show(
+                        form,
+                        "Windows would not let Net Meter change its startup entry.\n\n"
+                        + "Try again, or check with your administrator if this machine is managed.",
+                        "Net Meter",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                }
+
+                _root.Settings.StartWithWindows = StartupManager.IsRegisteredForStartup();
+            };
+
+            var result = form.ShowDialog(_mainForm);
+
+            if (result == DialogResult.OK)
+            {
+                var edited = form.Result;
+
+                // Start from the live settings rather than a hand-written field list: a new
+                // setting added to the dialog would otherwise be silently dropped here, and
+                // would only be noticed once a user reported that changing it did nothing.
+                var next = _root.Settings.Clone();
+                next.CopyFrom(edited);
+
+                // The dialog deliberately has no connection picker, so it reports these as
+                // whatever was already in effect. Carrying the live values across keeps the
+                // user's chosen adapter from being reset by opening settings at all.
+                next.SelectedInterfaceId = _root.Settings.SelectedInterfaceId;
+                next.MonitoredInterfaceIds = [.. _root.Settings.MonitoredInterfaceIds];
+
+                // The startup entry is owned by the registry, not by our copy of the flag, so
+                // trust what Windows actually reports rather than what was requested.
+                next.StartWithWindows = StartupManager.IsRegisteredForStartup();
+
+                _ = _root.Monitor.UpdateSettingsAsync(next);
             }
-
-            _root.Settings.StartWithWindows = StartupManager.IsRegisteredForStartup();
-        };
-
-        var result = form.ShowDialog(_mainForm);
-
-        if (result == DialogResult.OK)
-        {
-            var edited = form.Result;
-
-            // Start from the live settings rather than a hand-written field list: a new
-            // setting added to the dialog would otherwise be silently dropped here, and
-            // would only be noticed once a user reported that changing it did nothing.
-            var next = _root.Settings.Clone();
-            next.CopyFrom(edited);
-
-            // The dialog deliberately has no connection picker, so it reports these as
-            // whatever was already in effect. Carrying the live values across keeps the
-            // user's chosen adapter from being reset by opening settings at all.
-            next.SelectedInterfaceId = _root.Settings.SelectedInterfaceId;
-            next.MonitoredInterfaceIds = [.. _root.Settings.MonitoredInterfaceIds];
-
-            // The startup entry is owned by the registry, not by our copy of the flag, so
-            // trust what Windows actually reports rather than what was requested.
-            next.StartWithWindows = StartupManager.IsRegisteredForStartup();
-
-            _ = _root.Monitor.UpdateSettingsAsync(next);
         }
-
-        _settingsForm = form;
+        finally
+        {
+            _settingsDialogOpen = false;
+        }
     }
 
-    private void OnExitClick(object? sender, EventArgs e) => Shutdown();
+    private void OnExitClick(object? sender, EventArgs e) => _ = ShutdownAsync();
 
-    private void OnMainFormClosed(object? sender, FormClosedEventArgs e) => Shutdown();
+    private void OnMainFormClosed(object? sender, FormClosedEventArgs e) => _ = ShutdownAsync();
 
-    /// <summary>Stops the monitor, removes the tray icon and exits the message loop.</summary>
-    public void Shutdown()
+    /// <summary>
+    /// Stops the monitor, removes the tray icon and exits the message loop, in that order.
+    /// </summary>
+    /// <remarks>
+    /// Each step is awaited before the next: the flush, the monitor's stop and the store's
+    /// dispose used to be fired together and left behind as the message loop was killed,
+    /// so the "flush the last partial minute" comment described a write the process
+    /// abandoned on its way out — the last minute of traffic was lost on virtually every
+    /// exit, and the store could be disposed mid-write.
+    /// </remarks>
+    public async Task ShutdownAsync()
     {
         if (_exiting)
         {
@@ -351,42 +369,93 @@ internal sealed class TrayAppContext : ApplicationContext
 
         _exiting = true;
 
-        _trayIcon.Visible = false;
-        _trayIconUpdater.Dispose();
-
-        _root.Monitor.Sampled -= OnSampled;
-        _root.Monitor.QuotaExceeded -= OnQuotaExceeded;
-
-        // Flush the last partial minute so the final seconds are not lost.
-        _ = _root.Monitor.FlushAsync();
-
-        _ = _root.Monitor.StopAsync();
-
-        // Remember where the user parked the compact readout.
-        if (_mainForm.CompactPosition is { } compact)
+        try
         {
-            _root.Settings.CompactLeft = compact.X;
-            _root.Settings.CompactTop = compact.Y;
+            _trayIcon.Visible = false;
+            _trayIconUpdater.Dispose();
+
+            _root.Monitor.Sampled -= OnSampled;
+            _root.Monitor.QuotaExceeded -= OnQuotaExceeded;
+
+            // Remember where the user parked the compact readout.
+            if (_mainForm.CompactPosition is { } compact)
+            {
+                _root.Settings.CompactLeft = compact.X;
+                _root.Settings.CompactTop = compact.Y;
+            }
+
+            _root.SettingsStore.Save(_root.Settings);
+
+            // Stopping the monitor flushes whatever the current minute holds.
+            try
+            {
+                await _root.Monitor.StopAsync();
+            }
+            catch (Exception failure)
+            {
+                AppLog.Error("Stopping the monitor failed during shutdown.", failure);
+            }
+
+            if (_root.HistoryStore is IAsyncDisposable disposable)
+            {
+                try
+                {
+                    await disposable.DisposeAsync();
+                }
+                catch (Exception failure)
+                {
+                    AppLog.Error("Closing the history store failed during shutdown.", failure);
+                }
+            }
+
+            _trayIcon.Dispose();
+            _mainForm.Dispose();
         }
-
-        _root.SettingsStore.Save(_root.Settings);
-
-        if (_root.HistoryStore is IAsyncDisposable disposable)
+        catch (Exception failure)
         {
-            _ = disposable.DisposeAsync();
+            AppLog.Error("Shutdown failed.", failure);
         }
-
-        _trayIcon.Dispose();
-        _mainForm.Dispose();
-
-        ExitThread();
+        finally
+        {
+            ExitThread();
+        }
     }
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing)
+        // The orderly path is ShutdownAsync; this covers the abnormal one (a startup
+        // failure disposing the context before the message loop ever ran), where there
+        // is nothing to post continuations back to.
+        if (disposing && !_exiting)
         {
-            Shutdown();
+            _exiting = true;
+
+            _trayIcon.Visible = false;
+            _trayIconUpdater.Dispose();
+
+            try
+            {
+                _root.Monitor.StopAsync().GetAwaiter().GetResult();
+            }
+            catch (Exception failure)
+            {
+                AppLog.Error("Stopping the monitor during dispose failed.", failure);
+            }
+
+            if (_root.HistoryStore is IAsyncDisposable disposable)
+            {
+                try
+                {
+                    disposable.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                }
+                catch (Exception failure)
+                {
+                    AppLog.Error("Closing the history store during dispose failed.", failure);
+                }
+            }
+
+            _trayIcon.Dispose();
+            _mainForm.Dispose();
         }
 
         base.Dispose(disposing);

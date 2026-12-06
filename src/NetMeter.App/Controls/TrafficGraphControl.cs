@@ -53,6 +53,13 @@ public sealed class TrafficGraphControl : Control
         set
         {
             _samples = value ?? [];
+
+            // Recomputed here rather than only in OnPaint, so a caller reading
+            // AxisScale right after assigning Samples sees the scale that matches
+            // the new data — not the previous frame's, and not zero before the
+            // first paint.
+            AxisScale = AxisScaleFor(_samples);
+
             Invalidate();
         }
     }
@@ -87,7 +94,6 @@ public sealed class TrafficGraphControl : Control
         }
 
         var scale = AxisScaleFor(_samples);
-        AxisScale = scale;
 
         DrawSeries(
             graphics,

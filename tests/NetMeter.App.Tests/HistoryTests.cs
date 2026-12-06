@@ -201,7 +201,7 @@ public class HistoryTests
                 store,
                 () => "wifi0",
                 () => now,
-                () => 90);
+                () => 90, TimeZoneInfo.Utc);
 
             // Shown, not just created: the read is posted back with BeginInvoke, which
             // needs a real window handle, and a form that was never shown has none.
@@ -228,7 +228,7 @@ public class HistoryTests
             // first bar covers half a day and the totals quietly lose twelve hours.
             var now = new DateTimeOffset(2026, 10, 30, 12, 0, 0, TimeSpan.Zero);
 
-            using var form = new Forms.HistoryForm(store, () => "all", () => now, () => 90);
+            using var form = new Forms.HistoryForm(store, () => "all", () => now, () => 90, TimeZoneInfo.Utc);
             form.Show();
             form.PerformLayout();
             Pump(form, () => store.LastFrom is not null);
@@ -248,7 +248,7 @@ public class HistoryTests
         {
             var store = new FakeHistoryStore { Throw = true };
 
-            using var form = new Forms.HistoryForm(store, () => "all", () => DateTimeOffset.UtcNow, () => 30);
+            using var form = new Forms.HistoryForm(store, () => "all", () => DateTimeOffset.UtcNow, () => 30, TimeZoneInfo.Utc);
             form.Show();
             form.PerformLayout();
             Pump(form, () => store.Attempts > 0);
@@ -347,7 +347,7 @@ public class HistoryTests
                 ],
             };
 
-            using var form = new Forms.HistoryForm(store, () => "all", () => now, () => 90);
+            using var form = new Forms.HistoryForm(store, () => "all", () => now, () => 90, TimeZoneInfo.Utc);
             form.Show();
             Pump(form, () => ChartOf(form).Days.Count > 0);
             form.Hide();
@@ -383,7 +383,7 @@ public class HistoryTests
                 ],
             };
 
-            using var form = new Forms.HistoryForm(store, () => "all", () => now, () => 90);
+            using var form = new Forms.HistoryForm(store, () => "all", () => now, () => 90, TimeZoneInfo.Utc);
             form.Show();
             Pump(form, () => Find<StatBlock>(form, "DownloadedCard").Value.Length > 0);
             form.Hide();
@@ -414,7 +414,7 @@ public class HistoryTests
             var store = new FakeHistoryStore { Daily = [new DatedTraffic(now, 1_000, 1_000)] };
 
             using var total = new Forms.HistoryForm(
-                store, () => TrafficSnapshot.TotalScopeId, () => now, () => 90);
+                store, () => TrafficSnapshot.TotalScopeId, () => now, () => 90, TimeZoneInfo.Utc);
 
             total.Show();
             Pump(total, () => Find<StatBlock>(total, "DownloadedCard").Value.Length > 0);
@@ -425,7 +425,7 @@ public class HistoryTests
             Assert.Contains("all interfaces", footer.Text, StringComparison.Ordinal);
             Assert.DoesNotContain(TrafficSnapshot.TotalScopeId, footer.Text, StringComparison.Ordinal);
 
-            using var named = new Forms.HistoryForm(store, () => "wifi0", () => now, () => 90);
+            using var named = new Forms.HistoryForm(store, () => "wifi0", () => now, () => 90, TimeZoneInfo.Utc);
 
             named.Show();
             Pump(named, () => Find<StatBlock>(named, "DownloadedCard").Value.Length > 0);
@@ -443,7 +443,7 @@ public class HistoryTests
             var store = new FakeHistoryStore { Daily = [] };
 
             using var form = new Forms.HistoryForm(
-                store, () => "all", () => new DateTimeOffset(2026, 10, 30, 0, 0, 0, TimeSpan.Zero), () => 90);
+                store, () => "all", () => new DateTimeOffset(2026, 10, 30, 0, 0, 0, TimeSpan.Zero), () => 90, TimeZoneInfo.Utc);
 
             form.Show();
             Pump(form, () => ChartOf(form).Days.Count > 0);
@@ -466,7 +466,8 @@ public class HistoryTests
                 new FakeHistoryStore { Daily = [] },
                 () => "all",
                 () => new DateTimeOffset(2026, 10, 30, 0, 0, 0, TimeSpan.Zero),
-                () => 90);
+                () => 90,
+                TimeZoneInfo.Utc);
 
             // Docking is only resolved once the window is laid out, so the form has to be
             // shown before its bands mean anything.
@@ -695,6 +696,7 @@ public class HistoryTests
             string scopeId,
             DateTimeOffset fromUtc,
             DateTimeOffset toUtc,
+            TimeSpan dayStartOffset,
             CancellationToken cancellationToken = default)
         {
             Attempts++;

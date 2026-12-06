@@ -1,7 +1,7 @@
 ; Net Meter installer.
 ;
-; Builds a real setup.exe: installs to Program Files, adds a Start menu entry and an
-; uninstaller, and can register the app to start at sign-in.
+; Builds a real setup.exe: installs to the user's Programs folder, adds a Start menu
+; entry and an uninstaller, and can register the app to start at sign-in.
 ;
 ; It packages the standalone exe from dist\, which already carries the .NET runtime, so
 ; there are no prerequisites to detect and the result runs on a clean machine.
@@ -9,7 +9,7 @@
 ; Build it with build\Build-Installer.ps1, which publishes the exe first.
 
 #define AppName "Net Meter"
-#define AppVersion "1.0.0"
+#define AppVersion "1.1.0"
 #define AppPublisher "Net Meter"
 #define AppExeName "NetMeter.exe"
 #define SourceDir "..\dist"
@@ -76,10 +76,14 @@ Filename: "{app}\{#AppExeName}"; Description: "Start {#AppName} now"; \
 [Registry]
 ; Written by the installer rather than left to the app's own first run, so "start at
 ; sign-in" is true the moment the install finishes rather than only after first launch.
-; The app rewrites this key itself once it has run, so the two stay in agreement.
+; The value name and command line are exactly what the app itself manages (its
+; StartupManager writes "NetMeter.NetMeter", with --quiet). A differently-named entry
+; left Windows launching the app twice at every sign-in, the settings checkbox
+; reporting "off" while it still ran, and a value the uninstaller did not own — so
+; after removing the app it pointed at a deleted exe and errored at every sign-in.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; \
-    ValueType: string; ValueName: "NetMeter"; \
-    ValueData: """{app}\{#AppExeName}"""; \
+    ValueType: string; ValueName: "NetMeter.NetMeter"; \
+    ValueData: """{app}\{#AppExeName}"" --quiet"; \
     Flags: uninsdeletevalue; Tasks: startup
 
 [Code]

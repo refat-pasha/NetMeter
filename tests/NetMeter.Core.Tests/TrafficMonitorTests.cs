@@ -43,7 +43,10 @@ public sealed class TrafficMonitorTests : IDisposable
         var settings = CreateSettings(configure);
         _settingsStore.Settings.CopyFrom(settings);
 
-        return new TrafficMonitor(_probe, _settingsStore, _historyStore, _clock);
+        // The zone is pinned so the quota-period tests do not depend on the machine a
+        // developer happens to run them on; the monitor's own zone handling has its own
+        // dedicated test.
+        return new TrafficMonitor(_probe, _settingsStore, _historyStore, _clock, timeZone: TimeZoneInfo.Utc);
     }
 
     private static InterfaceReading Adapter(
@@ -209,6 +212,69 @@ public sealed class TrafficMonitorTests : IDisposable
     }
 
     [Fact]
+    public async Task A_minute_rollover_credits_the_boundary_interval_at_its_real_length()
+    {
+        _probe.Readings.Add(Adapter("eth0", 0, 0));
+
+        await _monitor.StartAsync();
+
+        // Ten seconds of traffic at 1 000 B/s ending on the minute boundary, then ten
+        // more ending just past it. The new minute's bucket inherits the previous
+        // sample's time, so the interval that straddles the boundary is credited at
+        // its real length — a flat one-second credit used to drop the other nine.
+        _clock.UtcNow = _clock.UtcNow.AddSeconds(50);
+        _probe.Readings = [Adapter("eth0", 50_000, 0)];
+
+        await _monitor.SampleOnceAsync();
+
+        _clock.UtcNow = _clock.UtcNow.AddSeconds(10);
+        _probe.Readings = [Adapter("eth0", 60_000, 0)];
+
+        await _monitor.SampleOnceAsync();
+
+        await _monitor.StopAsync();
+
+        // The aggregate scope and the interface's own scope are both recorded, so each
+        // assertion pins the scope it is talking about.
+        var closedMinute = new DateTimeOffset(2026, 10, 15, 12, 0, 0, TimeSpan.Zero);
+        var openedMinute = new DateTimeOffset(2026, 10, 15, 12, 1, 0, TimeSpan.Zero);
+
+        var closing = _historyStore.Upserts.Single(record =>
+            record.ScopeId == TrafficSnapshot.TotalScopeId && record.Bucket.MinuteUtc == closedMinute);
+        var opening = _historyStore.Upserts.Single(record =>
+            record.ScopeId == TrafficSnapshot.TotalScopeId && record.Bucket.MinuteUtc == openedMinute);
+
+        Assert.Equal(50_000, closing.Bucket.BytesReceived);
+        Assert.Equal(10_000, opening.Bucket.BytesReceived);
+    }
+
+    [Fact]
+    public async Task A_faulting_subscriber_does_not_kill_the_sampling_loop()
+    {
+        // A short interval, so the loop itself ticks within the test's wait rather than
+        // relying on a directly-invoked sample: the point is that the loop survives.
+        _monitor = BuildMonitor(settings => settings.PollIntervalMs = NetMeterSettings.MinPollMs);
+        _probe.Readings.Add(Adapter("eth0", 0, 0));
+
+        await _monitor.StartAsync();
+
+        _monitor.Sampled += (_, _) => throw new InvalidOperationException("A subscriber faulted.");
+
+        var faults = new List<MonitorFault>();
+        _monitor.Faulted += (_, fault) => faults.Add(fault);
+
+        await WaitForAsync(() => faults.Any(fault => fault.Operation == "Sample"));
+
+        // A directly requested sample still reports the fault to its caller: the loop
+        // absorbs exceptions to keep the app alive, but a caller who asked for a
+        // sample deserves to hear that it went wrong.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _monitor.SampleOnceAsync());
+
+        Assert.True(_monitor.IsRunning, "The sampling loop died on a subscriber's exception.");
+        Assert.Contains(faults, fault => fault.Operation == "Sample");
+    }
+
+    [Fact]
     public async Task Quota_alert_fires_once_per_day_when_the_limit_is_passed()
     {
         _monitor = BuildMonitor(settings =>
@@ -303,6 +369,38 @@ public sealed class TrafficMonitorTests : IDisposable
         await WaitForAsync(() => alerts.Count > 0);
 
         Assert.Equal(QuotaPeriod.Monthly, alerts[0].Period);
+    }
+
+    [Fact]
+    public async Task The_daily_quota_window_runs_from_local_midnight()
+    {
+        // 20:00 UTC on the 15th is 02:00 on the 16th at UTC+6. A quota day anchored to
+        // UTC midnight would start twelve hours before "now"; one anchored to the
+        // user's calendar starts at their midnight, which is 18:00 UTC on the 15th.
+        _clock.UtcNow = new DateTimeOffset(2026, 10, 15, 20, 0, 0, TimeSpan.Zero);
+
+        _monitor = new TrafficMonitor(
+            _probe,
+            _settingsStore,
+            _historyStore,
+            _clock,
+            settings: CreateSettings(settings =>
+            {
+                settings.DailyQuotaBytes = 100;
+                settings.NotifyOnQuotaExceeded = true;
+            }),
+            timeZone: TimeZoneInfo.CreateCustomTimeZone(
+                "UTC+6", TimeSpan.FromHours(6), "UTC+6", "UTC+6"));
+
+        _historyStore.Totals = new TrafficTotals(500, 0);
+        _probe.Readings.Add(Adapter("eth0", 0, 0));
+
+        await _monitor.StartAsync();
+        await WaitForAsync(() => _historyStore.LastTotalsFrom is not null);
+
+        Assert.Equal(
+            new DateTimeOffset(2026, 10, 15, 18, 0, 0, TimeSpan.Zero),
+            _historyStore.LastTotalsFrom);
     }
 
     [Fact]
@@ -634,11 +732,15 @@ public sealed class TrafficMonitorTests : IDisposable
             string scopeId, DateTimeOffset fromUtc, DateTimeOffset toUtc, CancellationToken cancellationToken = default)
         {
             TotalsQueried = true;
+            LastTotalsFrom = fromUtc;
             return Task.FromResult(Totals);
         }
 
+        /// <summary>The window the last quota check asked about, so a test can pin the boundary.</summary>
+        public DateTimeOffset? LastTotalsFrom { get; private set; }
+
         public Task<IReadOnlyList<DatedTraffic>> GetDailyTotalsAsync(
-            string scopeId, DateTimeOffset fromUtc, DateTimeOffset toUtc, CancellationToken cancellationToken = default)
+            string scopeId, DateTimeOffset fromUtc, DateTimeOffset toUtc, TimeSpan dayStartOffset, CancellationToken cancellationToken = default)
         {
             IReadOnlyList<DatedTraffic> empty = [];
             return Task.FromResult(empty);

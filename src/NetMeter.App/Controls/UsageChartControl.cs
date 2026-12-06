@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
+using System.Globalization;
 using NetMeter.App.Infrastructure;
 using NetMeter.Core.Formatting;
 using NetMeter.Core.History;
@@ -56,6 +57,14 @@ public sealed class UsageChartControl : Control
     /// <summary>Shown instead of the chart when there is nothing to plot.</summary>
     [DefaultValue("Nothing recorded yet.")]
     public string EmptyMessage { get; set; } = "Nothing recorded yet.";
+
+    /// <summary>
+    /// The zone the day labels name a date in. The bars are placed by position and carry
+    /// no date of their own; the label is the only place a date is read, and a day that
+    /// starts at local midnight is named by the local calendar, not the UTC one.
+    /// </summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public TimeZoneInfo DisplayZone { get; set; } = TimeZoneInfo.Local;
 
     /// <summary>The day's total that set the chart's scale, in bytes.</summary>
     public double AxisScale { get; private set; }
@@ -239,7 +248,7 @@ public sealed class UsageChartControl : Control
 
         foreach (var (bounds, index) in DayLabelBounds(plot, font))
         {
-            var day = _days[index].PeriodStartUtc;
+            var day = TimeZoneInfo.ConvertTime(_days[index].PeriodStartUtc, DisplayZone);
 
             Theme.DrawText(
                 graphics,
@@ -313,11 +322,16 @@ public sealed class UsageChartControl : Control
     {
         var widest = 0f;
 
-        // The day number is the only part that changes width, and it runs from one to
-        // thirty-one, so those two are enough to size every label the chart can draw.
-        foreach (var text in new[] { "1 Sep", "31 Sep" })
+        // The labels are drawn in the current culture — the chart writes "31 Oct" as the
+        // calendar writes it — so the widest one has to be measured in that culture too:
+        // sized from "31 Sep", a non-English locale's longer month names left the real
+        // labels wider than the room reserved for them, and neighbours overprinted.
+        foreach (var month in CultureInfo.CurrentCulture.DateTimeFormat.AbbreviatedMonthNames)
         {
-            widest = Math.Max(widest, TextRenderer.MeasureText(text, font).Width);
+            if (!string.IsNullOrEmpty(month))
+            {
+                widest = Math.Max(widest, TextRenderer.MeasureText($"31 {month}", font).Width);
+            }
         }
 
         return widest;

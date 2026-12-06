@@ -205,7 +205,7 @@ public sealed class SegmentedSelector : Control
             return;
         }
 
-        var outline = Rounded(new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(6f));
+        using var outline = Rounded(new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(6f));
 
         using (var border = new Pen(Focused ? Theme.Download : Theme.Border, Theme.Px(1f)))
         {
@@ -261,7 +261,12 @@ public sealed class SegmentedSelector : Control
     /// </remarks>
     private void FillSegment(Graphics graphics, Rectangle bounds, Brush brush)
     {
-        using var shape = new Region(Rounded(new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(6f)));
+        // The Region copies the path's geometry, so the path itself is still this
+        // method's to dispose — on hover and selection this runs on every paint, and
+        // a leaked GpPath per repaint is exactly the handle drain the theme caches exist
+        // to prevent.
+        using var outline = Rounded(new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(6f));
+        using var shape = new Region(outline);
 
         shape.Intersect(bounds);
 

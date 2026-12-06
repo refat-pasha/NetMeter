@@ -43,14 +43,23 @@ $root = Split-Path -Parent $here
 
 function Find-InnoCompiler {
     $candidates = @(
-        (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
-        (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe'),
-        (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')
+        { Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe' },
+        { Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe' },
+        { Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe' }
     )
 
     foreach ($candidate in $candidates) {
-        if ($candidate -and (Test-Path $candidate)) {
-            return $candidate
+        try {
+            $path = & $candidate
+        }
+        catch {
+            # The env var behind this candidate is absent (a 32-bit host, say): skip
+            # it rather than aborting the whole search.
+            continue
+        }
+
+        if ($path -and (Test-Path $path)) {
+            return $path
         }
     }
 
@@ -79,6 +88,10 @@ $icon = Join-Path $here 'NetMeter.ico'
 if (-not (Test-Path $icon)) {
     Write-Host 'Generating the application icon.' -ForegroundColor Cyan
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here 'New-Icon.ps1')
+
+    if ($LASTEXITCODE -ne 0) {
+        throw 'The icon generator failed, so the installer would be built without its icon.'
+    }
 }
 
 $iscc = Find-InnoCompiler
@@ -105,11 +118,14 @@ Write-Host ''
 Write-Host 'Compiling the installer.' -ForegroundColor Cyan
 
 # ISCC resolves SourceDir and OutputDir in the script relative to the script's own
-# folder, and -O would override the script's OutputDir rather than combine with it.
+# folder, so the working directory stays here while it runs. /O then overrides the
+# script's OutputDir with the caller's: without it, -OutputDirectory was accepted,
+# ignored by the compiler, and the script then failed to find the setup.exe it had
+# just been told to look for somewhere else.
 Push-Location $here
 
 try {
-    & $iscc (Join-Path $here 'installer.iss')
+    & $iscc "/O$output" (Join-Path $here 'installer.iss')
 
     if ($LASTEXITCODE -ne 0) {
         throw "Inno Setup failed with exit code $LASTEXITCODE."

@@ -22,22 +22,30 @@ public partial class HistoryForm : Form
     private readonly Func<string> _scopeId;
     private readonly Func<DateTimeOffset> _now;
     private readonly Func<int> _retentionDays;
+    private readonly TimeZoneInfo _dayZone;
 
     private IReadOnlyList<DatedTraffic> _days = [];
+    private int _requestId;
 
     public HistoryForm(
         ITrafficHistoryStore store,
         Func<string> scopeId,
         Func<DateTimeOffset> now,
-        Func<int> retentionDays)
+        Func<int> retentionDays,
+        TimeZoneInfo? dayZone = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _scopeId = scopeId ?? throw new ArgumentNullException(nameof(scopeId));
         _now = now ?? throw new ArgumentNullException(nameof(now));
         _retentionDays = retentionDays ?? throw new ArgumentNullException(nameof(retentionDays));
+        _dayZone = dayZone ?? TimeZoneInfo.Local;
 
         InitializeComponent();
         ApplyChrome();
+
+        // The bars are labelled in the same zone the days are grouped by, so a day that
+        // starts at local midnight is named by the local calendar.
+        usageChart.DisplayZone = _dayZone;
 
         // The default range is the middle of the three. The initial read happens in OnLoad,
         // not here: a form has no window handle until it is shown, and Reload needs one to
@@ -89,13 +97,16 @@ public partial class HistoryForm : Form
             return;
         }
 
+        var requestId = ++_requestId;
         var days = rangeSelector.SelectedValue;
         var scope = _scopeId();
         var to = _now();
 
-        // Start at UTC midnight of the day `days` back, so the chart shows whole days
-        // rather than a partial first one.
-        var from = to.UtcDateTime.Date.AddDays(-(days - 1));
+        // Start at midnight of the day `days` back in the zone the user reads — a
+        // history "day" is a calendar day, not a UTC one — so the chart shows whole
+        // days rather than a partial first one.
+        var today = TimeZoneInfo.ConvertTime(to, _dayZone).Date;
+        var from = TimeZoneInfo.ConvertTimeToUtc(today.AddDays(-(days - 1)), _dayZone);
 
         _ = Task.Run(async () =>
         {
@@ -104,8 +115,11 @@ public partial class HistoryForm : Form
 
             try
             {
+                // The offset pins the store's grouping to the same zone; the offset at
+                // `to` is the window's, which is off by an hour only across a DST
+                // transition inside the range.
                 result = await _store
-                    .GetDailyTotalsAsync(scope, new DateTimeOffset(from, TimeSpan.Zero), to)
+                    .GetDailyTotalsAsync(scope, from, to, _dayZone.GetUtcOffset(to))
                     .ConfigureAwait(false);
             }
             catch (Exception ex)
@@ -116,7 +130,7 @@ public partial class HistoryForm : Form
 
             try
             {
-                BeginInvoke(() => Apply(result, days, failure));
+                BeginInvoke(() => Apply(result, days, failure, requestId));
             }
             catch (InvalidOperationException)
             {
@@ -125,9 +139,17 @@ public partial class HistoryForm : Form
         });
     }
 
-    private void Apply(IReadOnlyList<DatedTraffic> days, int range, string? failure)
+    private void Apply(IReadOnlyList<DatedTraffic> days, int range, string? failure, int requestId)
     {
         if (IsDisposed)
+        {
+            return;
+        }
+
+        // Reads are started on demand and finish out of order: a slow 90-day query can
+        // complete after the 7-day one that replaced it, and applying it here would
+        // leave the chart contradicting the range selector that sits above it.
+        if (requestId != _requestId)
         {
             return;
         }
@@ -177,7 +199,9 @@ public partial class HistoryForm : Form
             ? days.First(day => Math.Max(day.BytesReceived, day.BytesSent) == peak).PeriodStartUtc
             : (DateTimeOffset?)null;
 
-        busiestDay.Value = busiest is null ? "—" : busiest.Value.ToString("dd MMM");
+        busiestDay.Value = busiest is null
+            ? "—"
+            : TimeZoneInfo.ConvertTime(busiest.Value, _dayZone).ToString("dd MMM");
         busiestDay.Detail = peak > 0 ? ByteFormatter.FormatRate(peak / 86400d, 0) + "/s avg" : string.Empty;
 
         footer.Text = recorded == 0
@@ -197,9 +221,10 @@ public partial class HistoryForm : Form
     /// </remarks>
     private IReadOnlyList<DatedTraffic> FillGaps(IReadOnlyList<DatedTraffic> days, int range)
     {
-        var to = _now();
-        var first = to.UtcDateTime.Date.AddDays(-(range - 1));
-        var byDay = days.ToDictionary(day => day.PeriodStartUtc.UtcDateTime.Date);
+        var now = _now();
+        var today = TimeZoneInfo.ConvertTime(now, _dayZone).Date;
+        var first = today.AddDays(-(range - 1));
+        var byDay = days.ToDictionary(day => TimeZoneInfo.ConvertTime(day.PeriodStartUtc, _dayZone).Date);
 
         var filled = new List<DatedTraffic>(range);
 
@@ -209,7 +234,7 @@ public partial class HistoryForm : Form
 
             filled.Add(byDay.TryGetValue(date, out var day)
                 ? day
-                : new DatedTraffic(new DateTimeOffset(date, TimeSpan.Zero), 0, 0));
+                : new DatedTraffic(TimeZoneInfo.ConvertTimeToUtc(date, _dayZone), 0, 0));
         }
 
         return filled;
