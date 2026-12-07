@@ -22,6 +22,20 @@ internal static partial class NativeMethods
     [LibraryImport("user32.dll")]
     public static partial nint ReleaseCapture();
 
+    /// <summary>The class style flags of a window, read back from the window class.</summary>
+    public const int GclStyle = -26;
+
+    [LibraryImport("user32.dll", EntryPoint = "GetClassLongPtrW")]
+    private static partial nint GetClassLongPtr(nint hWnd, int nIndex);
+
+    /// <summary>
+    /// Returns the window class's style flags, so a test can confirm the class a form
+    /// actually created carries a requested style (the drop shadow) rather than trusting
+    /// the property that asked for it.
+    /// </summary>
+    public static int GetClassStyle(nint hWnd) =>
+        unchecked((int)GetClassLongPtr(hWnd, GclStyle));
+
     /// <summary>
     /// user32 exports the wide and narrow forms as SendMessageW and SendMessageA, and no
     /// plain "SendMessage" entry point exists. Naming the wide one explicitly is what the

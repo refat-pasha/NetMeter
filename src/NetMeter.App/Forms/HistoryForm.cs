@@ -63,7 +63,9 @@ public partial class HistoryForm : Form
 
     private void ApplyChrome()
     {
-        Padding = new Padding(1);
+        // The frame band: docking lays the bands inside it, leaving the outermost band
+        // for the painted edge.
+        Padding = DialogChrome.FramePadding;
 
         foreach (Control control in new Control[] { captionBar, rangeBar, chartHost, summaryBar, footer })
         {
@@ -77,6 +79,36 @@ public partial class HistoryForm : Form
         {
             NativeMethods.DragWindow(this);
         }
+    }
+
+    /// <summary>
+    /// The system shadow that separates the window from the main window it floats over.
+    /// </summary>
+    /// <remarks>
+    /// Like the settings dialog, this window is borderless in the same flat colour as
+    /// the main one, so without a shadow and a painted edge the two dissolve into a
+    /// single surface and the window reads as a page of the app rather than a window
+    /// over it.
+    /// </remarks>
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var parameters = base.CreateParams;
+
+            DialogChrome.ApplyDropShadow(ref parameters);
+
+            return parameters;
+        }
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+
+        // The one-pixel padding ApplyChrome sets leaves this band free: docked content
+        // lays out inside the padding, so the edge has surface of its own to sit on.
+        DialogChrome.PaintEdge(e.Graphics, ClientSize);
     }
 
     private void OnCloseClick(object? sender, EventArgs e) => Close();

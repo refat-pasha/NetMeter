@@ -49,7 +49,9 @@ public partial class SettingsForm : Form
 
     private void ApplyChrome()
     {
-        Padding = new Padding(1);
+        // The frame band: docking lays the rows inside it, leaving the outermost band
+        // for the painted edge. The designer sets the same value before this runs.
+        Padding = DialogChrome.FramePadding;
 
         foreach (Control control in new Control[] { captionBar, host })
         {
@@ -65,6 +67,36 @@ public partial class SettingsForm : Form
         {
             NativeMethods.DragWindow(this);
         }
+    }
+
+    /// <summary>
+    /// The system shadow that separates the dialog from the window it floats over.
+    /// </summary>
+    /// <remarks>
+    /// The dialog and the main window are the same flat colour, so without this and the
+    /// painted edge below, the two dissolve into one surface — the settings page reads
+    /// as though the main window had changed shape, with a stray slice of its traffic
+    /// graph left showing below.
+    /// </remarks>
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var parameters = base.CreateParams;
+
+            DialogChrome.ApplyDropShadow(ref parameters);
+
+            return parameters;
+        }
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+
+        // The one-pixel padding the designer sets leaves this band free: docked content
+        // lays out inside the padding, so the edge has surface of its own to sit on.
+        DialogChrome.PaintEdge(e.Graphics, ClientSize);
     }
 
     private void Populate()

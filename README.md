@@ -119,7 +119,7 @@ NetMeter/
 │   └── NetMeter.App/       WinForms front end: gauges, graph, tray, settings
 └── tests/
     ├── NetMeter.Core.Tests/  127 tests: formatting, rates, monitor, settings
-    └── NetMeter.App.Tests/    160 tests: forms build, layout at every scale, settings, Win32
+    └── NetMeter.App.Tests/    166 tests: forms build, layout at every scale, settings, Win32
 ```
 
 The layering follows the Clean Architecture style used by the other projects in this
@@ -208,6 +208,17 @@ stock type ever reappears.
 position from a running `top` rather than hand-placed coordinates, so the two columns stay
 aligned and changing one row's height cannot silently push another off the dialog.
 
+**The floating dialogs wear their own edge and shadow.** The Settings and History
+windows are borderless and the same flat colour as the main window, so a dialog centred
+over the main form is otherwise separated from it by nothing at all: the two surfaces
+merge, the settings page reads as a page of the main window, and the slice of the traffic
+graph showing under the dialog's bottom edge reads as a broken layout rather than as the
+window behind. A one-pixel frame in the border colour plus the system drop shadow
+(`CS_DROPSHADOW`) restores the "dialog floating above a window" reading. The frame draws
+as filled rectangles rather than a pen: GDI+ centres a pen on its path, so a one-pixel pen
+at the window's outer boundary lands half off the surface and comes out as a half-strength
+smear.
+
 **Adapters with no identity are dropped.** A machine with one Wi-Fi card also lists several
 "Local Area Connection" adapters with no MAC, no description and no traffic. They are
 Windows placeholders; harmless to the totals, but noise in a picker whose whole job is to
@@ -217,7 +228,7 @@ still listed, because that is a real connection.
 ## Verifying it
 
 ```powershell
-dotnet test            # 287 tests
+dotnet test            # 293 tests
 ```
 
 The App tests run on a dedicated STA thread (`StaRunner`), because WinForms controls must be
