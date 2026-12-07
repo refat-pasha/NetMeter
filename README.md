@@ -119,7 +119,7 @@ NetMeter/
 │   └── NetMeter.App/       WinForms front end: gauges, graph, tray, settings
 └── tests/
     ├── NetMeter.Core.Tests/  127 tests: formatting, rates, monitor, settings
-    └── NetMeter.App.Tests/    166 tests: forms build, layout at every scale, settings, Win32
+    └── NetMeter.App.Tests/    171 tests: forms build, layout at every scale, settings, Win32
 ```
 
 The layering follows the Clean Architecture style used by the other projects in this
@@ -219,6 +219,17 @@ as filled rectangles rather than a pen: GDI+ centres a pen on its path, so a one
 at the window's outer boundary lands half off the surface and comes out as a half-strength
 smear.
 
+**The connection dropdown is a window of the app's own.** The list used to be a hidden
+native combo box made visible for the duration of a click, its rectangle stretched to
+220 px inside a 56 px card — so Windows dropped the unthemeable native list wherever
+that rectangle happened to end, over the gauges, with no edge and no shadow. The picker
+now opens `InterfaceFlyout` instead: a borderless window that opens exactly under the
+trigger (flipping above it when there is no room), rounded like the trigger, edged and
+shadowed like the dialogs, hand-painted in the theme, and keyboard-driven the way a
+combo box is — arrows to move, Enter or Space to choose, Escape to dismiss, click
+outside to close. Clicking the trigger while the list is open closes it rather than
+closing and reopening it.
+
 **Adapters with no identity are dropped.** A machine with one Wi-Fi card also lists several
 "Local Area Connection" adapters with no MAC, no description and no traffic. They are
 Windows placeholders; harmless to the totals, but noise in a picker whose whole job is to
@@ -228,7 +239,7 @@ still listed, because that is a real connection.
 ## Verifying it
 
 ```powershell
-dotnet test            # 293 tests
+dotnet test            # 298 tests
 ```
 
 The App tests run on a dedicated STA thread (`StaRunner`), because WinForms controls must be

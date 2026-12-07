@@ -12,16 +12,23 @@ namespace NetMeter.App.Controls;
 /// Replaces a horizontal strip of chips: one real Wi-Fi card is the common case, and a strip
 /// that has to fit six adapters wraps into an unreadable stack. A single card with a
 /// dropdown reads well at any count and states what is being shown at a glance.
+/// <para>
+/// The dropdown itself is <see cref="InterfaceFlyout"/>, a hand-painted window of the
+/// app's own — the list is drawn by the same theme as everything else and opens directly
+/// under the card, rather than wherever a hidden native combo box's rectangle happens to
+/// make Windows put it.
+/// </para>
 /// </remarks>
 [ToolboxItem(true)]
 [DesignerCategory("Code")]
 public sealed class InterfacePickerControl : Control
 {
-    private readonly ComboBox _comboBox = new();
+    private readonly List<InterfaceChoice> _choices = [];
 
+    private InterfaceFlyout? _flyout;
     private bool _hovered;
     private bool _droppedDown;
-    private bool _suppressChange;
+    private bool _suppressNextOpen;
 
     public InterfacePickerControl()
     {
@@ -37,16 +44,6 @@ public sealed class InterfacePickerControl : Control
         Cursor = Cursors.Hand;
         Size = new Size(Theme.Px(420), Theme.Px(56));
         TabStop = true;
-
-        _comboBox.DropDownStyle = ComboBoxStyle.DropDownList;
-        _comboBox.DrawMode = DrawMode.OwnerDrawFixed;
-        _comboBox.ItemHeight = Theme.Px(30);
-        _comboBox.Visible = false;
-        _comboBox.DrawItem += OnComboBoxDrawItem;
-        _comboBox.SelectedIndexChanged += OnComboBoxSelectedIndexChanged;
-        _comboBox.DropDownClosed += (_, _) => _droppedDown = false;
-
-        Controls.Add(_comboBox);
     }
 
     /// <summary>Raised when the user chooses a different connection.</summary>
@@ -55,73 +52,39 @@ public sealed class InterfacePickerControl : Control
     /// <summary>Adapter id of the connection being shown, or null for the aggregate view.</summary>
     public string? SelectedInterfaceId { get; private set; }
 
+    /// <summary>The choices on offer, the aggregate entry first when it is offered at all.</summary>
+    internal IReadOnlyList<InterfaceChoice> Choices => _choices;
+
+    /// <summary>The open dropdown, when there is one.</summary>
+    internal InterfaceFlyout? ActiveDropdown => _flyout;
+
     /// <summary>Rebuilds the list of choices. The aggregate entry is only offered with more than one adapter.</summary>
     public void SetInterfaces(IReadOnlyList<InterfaceReading> readings, string? selectedId)
     {
-        _comboBox.BeginUpdate();
+        var previouslySelected = SelectedInterfaceId;
 
-        try
+        _choices.Clear();
+
+        if (readings.Count > 1)
         {
-            var previouslySelected = SelectedInterfaceId;
-
-            _comboBox.Items.Clear();
-
-            if (readings.Count > 1)
-            {
-                _comboBox.Items.Add(new Choice(TrafficSnapshot.TotalScopeId, "All connections", "Combined"));
-            }
-
-            foreach (var reading in readings)
-            {
-                _comboBox.Items.Add(new Choice(reading.Id, reading.Name, Shorten(reading.Description, 26)));
-            }
-
-            var wanted = selectedId ?? TrafficSnapshot.TotalScopeId;
-            var index = 0;
-
-            for (var i = 0; i < _comboBox.Items.Count; i++)
-            {
-                if (_comboBox.Items[i] is Choice choice
-                    && string.Equals(choice.Id, wanted, StringComparison.OrdinalIgnoreCase))
-                {
-                    index = i;
-                    break;
-                }
-            }
-
-            if (_comboBox.Items.Count == 0)
-            {
-                _comboBox.SelectedIndex = -1;
-                SelectedInterfaceId = null;
-            }
-            else
-            {
-                SelectedInterfaceId = selectedId;
-
-                // Setting SelectedIndex raises SelectedIndexChanged, which reports the
-                // choice from the combo box. Suppressing the handler here keeps a refresh
-                // from firing the event twice: once from here and once from the change.
-                _suppressChange = true;
-                try
-                {
-                    _comboBox.SelectedIndex = index;
-                }
-                finally
-                {
-                    _suppressChange = false;
-                }
-            }
-
-            // Fall back to the comparison so a caller that passed the same id still sees
-            // a single notification rather than none.
-            if (!string.Equals(previouslySelected, selectedId, StringComparison.OrdinalIgnoreCase))
-            {
-                SelectionChanged?.Invoke(this, selectedId ?? TrafficSnapshot.TotalScopeId);
-            }
+            _choices.Add(new InterfaceChoice(TrafficSnapshot.TotalScopeId, "All connections", "Combined"));
         }
-        finally
+
+        foreach (var reading in readings)
         {
-            _comboBox.EndUpdate();
+            _choices.Add(new InterfaceChoice(reading.Id, reading.Name, Shorten(reading.Description, 26)));
+        }
+
+        SelectedInterfaceId = _choices.Count == 0 ? null : selectedId;
+
+        Invalidate();
+
+        // A refresh from the monitor arrives every second; the event fires only when the
+        // selection genuinely differs, so a caller feeding the same list back does not
+        // see a storm of notifications.
+        if (!string.Equals(previouslySelected, selectedId, StringComparison.OrdinalIgnoreCase))
+        {
+            SelectionChanged?.Invoke(this, selectedId ?? TrafficSnapshot.TotalScopeId);
         }
     }
 
@@ -130,12 +93,9 @@ public sealed class InterfacePickerControl : Control
     {
         get
         {
-            if (_comboBox.SelectedItem is Choice choice)
-            {
-                return choice.Name;
-            }
+            var choice = SelectedChoice;
 
-            return "No connection";
+            return choice?.Name ?? "No connection";
         }
     }
 
@@ -144,12 +104,25 @@ public sealed class InterfacePickerControl : Control
     {
         get
         {
-            if (_comboBox.SelectedItem is Choice choice)
-            {
-                return choice.Detail;
-            }
+            var choice = SelectedChoice;
 
-            return "Waiting for a live adapter";
+            return choice?.Detail ?? "Waiting for a live adapter";
+        }
+    }
+
+    /// <summary>
+    /// The choice the card is showing: the selected adapter's entry, or the first entry
+    /// when the remembered selection is no longer among the choices.
+    /// </summary>
+    private InterfaceChoice? SelectedChoice
+    {
+        get
+        {
+            var wanted = SelectedInterfaceId ?? TrafficSnapshot.TotalScopeId;
+
+            return _choices.FirstOrDefault(choice =>
+                       string.Equals(choice.Id, wanted, StringComparison.OrdinalIgnoreCase))
+                   ?? _choices.FirstOrDefault();
         }
     }
 
@@ -163,27 +136,39 @@ public sealed class InterfacePickerControl : Control
     protected override void OnMouseLeave(EventArgs e)
     {
         _hovered = false;
+        _suppressNextOpen = false;
         Invalidate();
         base.OnMouseLeave(e);
     }
 
     protected override void OnClick(EventArgs e)
     {
-        if (_comboBox.Items.Count == 0)
+        if (_choices.Count == 0)
         {
             return;
         }
 
-        Focus();
-        _droppedDown = true;
+        // The click that closes the list must not also reopen it: the flyout dismisses
+        // itself when the trigger is pressed (it loses activation first), and marks the
+        // dismissal so it can be swallowed here.
+        if (_suppressNextOpen)
+        {
+            _suppressNextOpen = false;
+            return;
+        }
 
-        // Open the real dropdown anchored to the card, so it keeps the keyboard and
-        // screen-reader behaviour of a normal combo box.
-        _comboBox.Visible = true;
-        _comboBox.Location = new Point(0, Height - Theme.Px(2));
-        _comboBox.Size = new Size(Width, Theme.Px(220));
-        _comboBox.BringToFront();
-        _comboBox.DroppedDown = true;
+        Focus();
+
+        var flyout = new InterfaceFlyout(_choices, SelectedInterfaceId ?? TrafficSnapshot.TotalScopeId);
+
+        flyout.SelectionPicked += OnFlyoutSelectionPicked;
+        flyout.Closed += OnFlyoutClosed;
+
+        _flyout = flyout;
+        _droppedDown = true;
+        Invalidate();
+
+        flyout.ShowBelow(this, FindForm());
 
         base.OnClick(e);
     }
@@ -205,65 +190,51 @@ public sealed class InterfacePickerControl : Control
     protected override void OnLostFocus(EventArgs e)
     {
         _hovered = false;
-        _droppedDown = false;
+
+        // While the list is open the flyout holds the focus, not the card; the card
+        // keeps its open state so the trigger still reads as the thing that is open.
+        if (_flyout is null)
+        {
+            _droppedDown = false;
+        }
+
         Invalidate();
         base.OnLostFocus(e);
     }
 
-    private void OnComboBoxSelectedIndexChanged(object? sender, EventArgs e)
+    protected override void Dispose(bool disposing)
     {
-        if (_suppressChange)
+        if (disposing)
         {
-            return;
+            _flyout?.Dismiss();
+            _flyout = null;
         }
 
-        var id = (_comboBox.SelectedItem as Choice)?.Id;
-        SelectedInterfaceId = id == TrafficSnapshot.TotalScopeId ? null : id;
+        base.Dispose(disposing);
+    }
 
-        _comboBox.Visible = false;
-        _droppedDown = false;
+    private void OnFlyoutSelectionPicked(InterfaceChoice choice)
+    {
+        SelectedInterfaceId = choice.Id == TrafficSnapshot.TotalScopeId ? null : choice.Id;
 
         Invalidate();
-        Focus();
 
         SelectionChanged?.Invoke(this, SelectedInterfaceId ?? TrafficSnapshot.TotalScopeId);
     }
 
-    private void OnComboBoxDrawItem(object? sender, DrawItemEventArgs e)
+    private void OnFlyoutClosed(object? sender, EventArgs e)
     {
-        if (e.Index < 0 || sender is not ComboBox box || box.Items[e.Index] is not Choice choice)
+        _droppedDown = false;
+        _suppressNextOpen = sender is InterfaceFlyout { ClosedByTrigger: true };
+        _flyout = null;
+        Invalidate();
+
+        // The flyout takes the keyboard focus while it is open; give it back so the
+        // card keeps handling Space and Enter afterwards.
+        if (!IsDisposed && !Disposing)
         {
-            return;
+            Focus();
         }
-
-        var bounds = e.Bounds;
-        var selected = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
-
-        using var background = new SolidBrush(selected ? Theme.SurfaceRaised : Theme.Surface);
-        e.Graphics.FillRectangle(background, bounds);
-
-        using var nameFont = Theme.Font(9f);
-        using var detailFont = Theme.Font(7.5f);
-        using var nameBrush = new SolidBrush(Theme.TextPrimary);
-        using var detailBrush = new SolidBrush(Theme.TextSecondary);
-
-        var textBounds = new Rectangle(bounds.X + Theme.Px(10), bounds.Y + Theme.Px(4), bounds.Width - Theme.Px(20), bounds.Height - Theme.Px(8));
-
-        TextRenderer.DrawText(
-            e.Graphics,
-            choice.Name,
-            nameFont,
-            new Rectangle(textBounds.X, textBounds.Y, textBounds.Width, Theme.Px(16)),
-            selected ? Theme.TextPrimary : Theme.TextSecondary,
-            TextFormatFlags.Left | TextFormatFlags.NoPadding);
-
-        TextRenderer.DrawText(
-            e.Graphics,
-            choice.Detail,
-            detailFont,
-            new Rectangle(textBounds.X, textBounds.Y + Theme.Px(16), textBounds.Width, Theme.Px(13)),
-            Theme.TextDisabled,
-            TextFormatFlags.Left | TextFormatFlags.NoPadding);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -336,7 +307,4 @@ public sealed class InterfacePickerControl : Control
 
     private static string Shorten(string text, int maxLength) =>
         text.Length <= maxLength ? text : text[..Math.Max(1, maxLength - 1)] + "…";
-
-    /// <summary>One entry in the connection list.</summary>
-    private sealed record Choice(string Id, string Name, string Detail);
 }
