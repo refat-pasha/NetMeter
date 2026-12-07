@@ -41,7 +41,6 @@ public sealed class InterfacePickerControl : Control
             value: true);
 
         DoubleBuffered = true;
-        Cursor = Cursors.Hand;
         Size = new Size(Theme.Px(420), Theme.Px(56));
         TabStop = true;
     }
@@ -57,6 +56,14 @@ public sealed class InterfacePickerControl : Control
 
     /// <summary>The open dropdown, when there is one.</summary>
     internal InterfaceFlyout? ActiveDropdown => _flyout;
+
+    /// <summary>
+    /// Whether there is anything to pick. A single adapter is a statement, not a choice:
+    /// the dropdown exists to choose between cards, and a machine with one card has
+    /// nothing to choose, so the card shows no chevron and opens nothing when clicked —
+    /// a menu of one reads as though the list had failed to load.
+    /// </summary>
+    internal bool CanPick => _choices.Count > 1;
 
     /// <summary>Rebuilds the list of choices. The aggregate entry is only offered with more than one adapter.</summary>
     public void SetInterfaces(IReadOnlyList<InterfaceReading> readings, string? selectedId)
@@ -77,12 +84,24 @@ public sealed class InterfacePickerControl : Control
 
         SelectedInterfaceId = _choices.Count == 0 ? null : selectedId;
 
+        // The card is only a menu when there is more than one thing on it.
+        Cursor = CanPick ? Cursors.Hand : Cursors.Default;
+
         Invalidate();
 
-        // A refresh from the monitor arrives every second; the event fires only when the
-        // selection genuinely differs, so a caller feeding the same list back does not
-        // see a storm of notifications.
-        if (!string.Equals(previouslySelected, selectedId, StringComparison.OrdinalIgnoreCase))
+        // A refresh from the monitor arrives every second; the event fires only when
+        // the selection genuinely differs, so a caller feeding the same list back does
+        // not see a storm of notifications.
+        //
+        // An empty list says nothing at all — it has nothing to select. Reporting a
+        // change from an empty list used to send the card and the window into a mutual
+        // re-render with no end: every refresh reset the selection to nothing and
+        // reported a change, every report re-rendered the picker, every re-render
+        // reported again — until the stack ran out and the app died during startup on
+        // a machine whose first adapter read comes back empty with a remembered
+        // selection in settings.
+        if (_choices.Count > 0
+            && !string.Equals(previouslySelected, selectedId, StringComparison.OrdinalIgnoreCase))
         {
             SelectionChanged?.Invoke(this, selectedId ?? TrafficSnapshot.TotalScopeId);
         }
@@ -143,7 +162,9 @@ public sealed class InterfacePickerControl : Control
 
     protected override void OnClick(EventArgs e)
     {
-        if (_choices.Count == 0)
+        // Nothing to pick — a single adapter — is a statement, not a menu: clicking it
+        // must not open a one-row list that reads as though the others failed to load.
+        if (!CanPick)
         {
             return;
         }
@@ -249,17 +270,27 @@ public sealed class InterfacePickerControl : Control
 
         using var path = Rounded(bounds, radius);
 
-        var fill = _hovered || _droppedDown ? Theme.SurfaceRaised : Theme.Surface;
+        // The active look — raised fill, green border — belongs to a menu. With
+        // nothing to pick, the card is informational and keeps its resting look even
+        // under the pointer, so hover does not promise something a click will not
+        // deliver.
+        var active = CanPick && (_hovered || _droppedDown);
+
+        var fill = active ? Theme.SurfaceRaised : Theme.Surface;
 
         using var fillBrush = new SolidBrush(fill);
         graphics.FillPath(fillBrush, path);
 
-        using var borderPen = new Pen(_hovered || _droppedDown ? Theme.Download : Theme.Border, Theme.Px(1.25f));
+        using var borderPen = new Pen(active ? Theme.Download : Theme.Border, Theme.Px(1.25f));
         graphics.DrawPath(borderPen, path);
 
-        var chevronColour = _hovered || _droppedDown ? Theme.Download : Theme.TextSecondary;
-
-        DrawChevron(graphics, chevronColour, new PointF(Width - Theme.Px(22f), Height / 2f));
+        if (CanPick)
+        {
+            DrawChevron(
+                graphics,
+                active ? Theme.Download : Theme.TextSecondary,
+                new PointF(Width - Theme.Px(22f), Height / 2f));
+        }
 
         using var nameFont = Theme.Font(9.5f);
         using var detailFont = Theme.Font(7.5f);

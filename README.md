@@ -95,7 +95,7 @@ that only half the tools on a machine can read, for sharpness nobody would notic
 | **Compact mode** | A small pill in the lower right showing just the two rates, always on top, draggable |
 | **Full-screen aware** | Hides itself while a video player or full-screen browser is presenting |
 | **Tray-only** | No taskbar button — the app lives in the notification area |
-| **Connection picker** | One card naming the adapter being watched; click to switch connection |
+| **Connection picker** | One card naming the adapter being watched; click to switch connection. The dropdown is offered only when there is more than one adapter to choose between |
 | **Traffic graph** | Scrolling download/upload trace with an auto-scaled axis |
 | **Daily totals** | Downloaded, uploaded and peak speed for the day, from stored history |
 | **History window** | Day-by-day bars over 7, 30 or 90 days, with totals, daily average and busiest day |
@@ -119,7 +119,7 @@ NetMeter/
 │   └── NetMeter.App/       WinForms front end: gauges, graph, tray, settings
 └── tests/
     ├── NetMeter.Core.Tests/  127 tests: formatting, rates, monitor, settings
-    └── NetMeter.App.Tests/    171 tests: forms build, layout at every scale, settings, Win32
+    └── NetMeter.App.Tests/    173 tests: forms build, layout at every scale, settings, Win32
 ```
 
 The layering follows the Clean Architecture style used by the other projects in this
@@ -219,10 +219,16 @@ as filled rectangles rather than a pen: GDI+ centres a pen on its path, so a one
 at the window's outer boundary lands half off the surface and comes out as a half-strength
 smear.
 
-**The connection dropdown is a window of the app's own.** The list used to be a hidden
-native combo box made visible for the duration of a click, its rectangle stretched to
-220 px inside a 56 px card — so Windows dropped the unthemeable native list wherever
-that rectangle happened to end, over the gauges, with no edge and no shadow. The picker
+**The connection dropdown is a window of the app's own — and only appears when there
+is a choice to make.** The picker lists network *adapters* (cards), not Wi-Fi networks:
+SSIDs are what the operating system connects the card to, while this app measures the
+bytes each card moves. Most machines have exactly one real card, and a menu of one
+reads as though the list failed to load — so with a single adapter the card drops its
+chevron and hand cursor and becomes a plain statement, opening nothing when clicked.
+The list itself used to be a hidden native combo box made visible for the duration of
+a click, its rectangle stretched to 220 px inside a 56 px card — so Windows dropped
+the unthemeable native list wherever that rectangle happened to end, over the gauges,
+with no edge and no shadow. The picker
 now opens `InterfaceFlyout` instead: a borderless window that opens exactly under the
 trigger (flipping above it when there is no room), rounded like the trigger, edged and
 shadowed like the dialogs, hand-painted in the theme, and keyboard-driven the way a
@@ -239,7 +245,7 @@ still listed, because that is a real connection.
 ## Verifying it
 
 ```powershell
-dotnet test            # 298 tests
+dotnet test            # 300 tests
 ```
 
 The App tests run on a dedicated STA thread (`StaRunner`), because WinForms controls must be

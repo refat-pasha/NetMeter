@@ -79,6 +79,59 @@ public class InterfaceFlyoutTests
     }
 
     [Fact]
+    public void A_single_adapter_is_a_statement_not_a_menu()
+    {
+        StaRunner.Run(() =>
+        {
+            using var form = ShownPicker(
+                [Adapter("eth0", "Ethernet")],
+                "eth0",
+                out var picker);
+
+            // One card is what the machine has; the dropdown exists to choose between
+            // cards, so with one there is nothing to pick and the card must not
+            // pretend otherwise — no hand cursor, and no one-row list on click.
+            Assert.False(picker.CanPick);
+            Assert.Equal(Cursors.Default, picker.Cursor);
+
+            Click(picker);
+            Pump();
+
+            Assert.Null(picker.ActiveDropdown);
+        });
+    }
+
+    [Fact]
+    public void An_empty_adapter_list_never_reports_a_selection_change()
+    {
+        StaRunner.Run(() =>
+        {
+            using var form = ShownPicker([], "wifi0", out var picker);
+
+            var selections = new List<string>();
+            picker.SelectionChanged += (_, id) => selections.Add(id);
+
+            // The shape that used to kill the app: an empty list with a remembered
+            // selection reported a change on every refresh, and each report re-rendered
+            // the picker, which reported again, until the stack ran out during
+            // startup. An empty list has nothing to select, so it says nothing.
+            picker.SetInterfaces([], "wifi0");
+            picker.SetInterfaces([], "wifi0");
+            picker.SetInterfaces([], "wifi0");
+
+            Assert.Empty(selections);
+            Assert.Null(picker.SelectedInterfaceId);
+
+            // The list coming back still reports the recovery exactly once.
+            picker.SetInterfaces([Adapter("wifi0", "Wi-Fi")], "wifi0");
+
+            var recovery = Assert.Single(selections);
+            Assert.Equal("wifi0", recovery);
+            Assert.Equal("wifi0", picker.SelectedInterfaceId);
+        });
+    }
+
+    [Fact]
     public void The_list_drops_directly_below_the_trigger()
     {
         StaRunner.Run(() =>
