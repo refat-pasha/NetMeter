@@ -436,6 +436,110 @@ public class HistoryTests
     }
 
     [Fact]
+    public void All_time_runs_from_the_first_recorded_day_to_today()
+    {
+        StaRunner.Run(() =>
+        {
+            var now = new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero);
+
+            // Recorded history older than the 30-day default: Oct 1 is 68 days before
+            // Dec 7, so the all-time view must span days the default range cannot see.
+            var store = new FakeHistoryStore
+            {
+                Daily =
+                [
+                    new DatedTraffic(new DateTimeOffset(2026, 10, 1, 0, 0, 0, TimeSpan.Zero), 1_000, 500),
+                    new DatedTraffic(new DateTimeOffset(2026, 11, 20, 0, 0, 0, TimeSpan.Zero), 2_000, 500),
+                    new DatedTraffic(new DateTimeOffset(2026, 12, 7, 0, 0, 0, TimeSpan.Zero), 3_000, 500),
+                ],
+            };
+
+            using var form = new Forms.HistoryForm(store, () => "all", () => now, () => 90, TimeZoneInfo.Utc);
+            form.Show();
+            form.PerformLayout();
+
+            Pump(form, () => ChartOf(form).Days.Count > 0);
+
+            // The default range is the second option; all time is the fourth.
+            var selector = Find<SegmentedSelector>(form, "rangeSelector");
+
+            Assert.Equal(30, ChartOf(form).Days.Count);
+
+            selector.SelectedIndex = 3;
+            Pump(form, () => ChartOf(form).Days.Count > 30);
+
+            var chart = ChartOf(form);
+
+            // Oct 1 to Dec 7 inclusive is 68 days, and the first bar is the first
+            // recorded day — the span follows the history, not a count of days back.
+            Assert.Equal(68, chart.Days.Count);
+            Assert.Equal(
+                new DateTimeOffset(2026, 10, 1, 0, 0, 0, TimeSpan.Zero),
+                chart.Days[0].PeriodStartUtc);
+
+            // Every recorded day counts, including the one the 30-day range left out.
+            Assert.Equal("5.9 KB", Find<StatBlock>(form, "DownloadedCard").Value);
+            Assert.Equal("3 days recorded", Find<StatBlock>(form, "DownloadedCard").Detail);
+
+            var footer = (Label)form.Controls["footer"]!;
+
+            Assert.Contains("since 01 Oct 2026", footer.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain("last 0 days", footer.Text, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public void All_time_with_nothing_recorded_says_so()
+    {
+        StaRunner.Run(() =>
+        {
+            var now = new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero);
+
+            using var form = new Forms.HistoryForm(
+                new FakeHistoryStore { Daily = [] }, () => "all", () => now, () => 90, TimeZoneInfo.Utc);
+            form.Show();
+            form.PerformLayout();
+
+            Find<SegmentedSelector>(form, "rangeSelector").SelectedIndex = 3;
+
+            Pump(form, () => ((Label)form.Controls["footer"]!).Text.Contains("Nothing recorded yet."));
+
+            Assert.Equal("Nothing recorded yet.", ChartOf(form).EmptyMessage);
+        });
+    }
+
+    [Fact]
+    public void A_named_adapter_is_resolved_for_the_footer()
+    {
+        StaRunner.Run(() =>
+        {
+            var now = new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero);
+
+            var store = new FakeHistoryStore
+            {
+                Daily = [new DatedTraffic(new DateTimeOffset(2026, 12, 7, 0, 0, 0, TimeSpan.Zero), 1_000, 500)],
+            };
+
+            using var form = new Forms.HistoryForm(
+                store,
+                () => "{71553972-CB58-4DD0-ADF7-FCCB0437F077}",
+                () => now,
+                () => 90,
+                TimeZoneInfo.Utc,
+                resolveScopeName: _ => "Wi-Fi");
+            form.Show();
+            form.PerformLayout();
+
+            Pump(form, () => ((Label)form.Controls["footer"]!).Text.Length > 0);
+
+            var footer = (Label)form.Controls["footer"]!;
+
+            Assert.Contains("Wi-Fi", footer.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain("{71553972", footer.Text, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
     public void An_empty_range_says_so_rather_than_showing_a_blank_chart()
     {
         StaRunner.Run(() =>

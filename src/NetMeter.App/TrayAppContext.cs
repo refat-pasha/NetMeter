@@ -170,7 +170,8 @@ internal sealed class TrayAppContext : ApplicationContext
             _root.HistoryStore,
             () => _root.Monitor.Settings.SelectedInterfaceId ?? TrafficSnapshot.TotalScopeId,
             () => DateTimeOffset.UtcNow,
-            () => _root.Settings.HistoryRetentionDays);
+            () => _root.Settings.HistoryRetentionDays,
+            resolveScopeName: id => _root.Monitor.GetLatest(id)?.Interface.Name ?? id);
 
         _historyForm = form;
 

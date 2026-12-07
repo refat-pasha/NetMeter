@@ -18,11 +18,18 @@ namespace NetMeter.App.Forms;
 /// </remarks>
 public partial class HistoryForm : Form
 {
+    /// <summary>
+    /// The range sentinel that asks for everything ever recorded: the span runs from the
+    /// first retained day to today rather than a count of days back.
+    /// </summary>
+    private const int AllTime = 0;
+
     private readonly ITrafficHistoryStore _store;
     private readonly Func<string> _scopeId;
     private readonly Func<DateTimeOffset> _now;
     private readonly Func<int> _retentionDays;
     private readonly TimeZoneInfo _dayZone;
+    private readonly Func<string, string>? _resolveScopeName;
 
     private IReadOnlyList<DatedTraffic> _days = [];
     private int _requestId;
@@ -32,13 +39,15 @@ public partial class HistoryForm : Form
         Func<string> scopeId,
         Func<DateTimeOffset> now,
         Func<int> retentionDays,
-        TimeZoneInfo? dayZone = null)
+        TimeZoneInfo? dayZone = null,
+        Func<string, string>? resolveScopeName = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _scopeId = scopeId ?? throw new ArgumentNullException(nameof(scopeId));
         _now = now ?? throw new ArgumentNullException(nameof(now));
         _retentionDays = retentionDays ?? throw new ArgumentNullException(nameof(retentionDays));
         _dayZone = dayZone ?? TimeZoneInfo.Local;
+        _resolveScopeName = resolveScopeName;
 
         InitializeComponent();
         ApplyChrome();
@@ -130,15 +139,19 @@ public partial class HistoryForm : Form
         }
 
         var requestId = ++_requestId;
-        var days = rangeSelector.SelectedValue;
+        var requested = rangeSelector.SelectedValue;
         var scope = _scopeId();
         var to = _now();
 
         // Start at midnight of the day `days` back in the zone the user reads — a
         // history "day" is a calendar day, not a UTC one — so the chart shows whole
-        // days rather than a partial first one.
+        // days rather than a partial first one. The all-time range starts at the
+        // beginning of recorded history instead of a computed date: the store simply
+        // returns everything it still holds, and the span follows from the answer.
         var today = TimeZoneInfo.ConvertTime(to, _dayZone).Date;
-        var from = TimeZoneInfo.ConvertTimeToUtc(today.AddDays(-(days - 1)), _dayZone);
+        var from = requested == AllTime
+            ? DateTimeOffset.MinValue
+            : TimeZoneInfo.ConvertTimeToUtc(today.AddDays(-(requested - 1)), _dayZone);
 
         _ = Task.Run(async () =>
         {
@@ -160,9 +173,20 @@ public partial class HistoryForm : Form
                 failure = ex.Message;
             }
 
+            // The all-time span is however long the history is: the chart runs from the
+            // first recorded day to today, not from a fixed count of days back.
+            var range = requested;
+
+            if (requested == AllTime)
+            {
+                range = result.Count == 0
+                    ? 1
+                    : (today - TimeZoneInfo.ConvertTime(result[0].PeriodStartUtc, _dayZone).Date).Days + 1;
+            }
+
             try
             {
-                BeginInvoke(() => Apply(result, days, failure, requestId));
+                BeginInvoke(() => Apply(result, requested, range, failure, requestId));
             }
             catch (InvalidOperationException)
             {
@@ -171,7 +195,7 @@ public partial class HistoryForm : Form
         });
     }
 
-    private void Apply(IReadOnlyList<DatedTraffic> days, int range, string? failure, int requestId)
+    private void Apply(IReadOnlyList<DatedTraffic> days, int requested, int range, string? failure, int requestId)
     {
         if (IsDisposed)
         {
@@ -202,7 +226,9 @@ public partial class HistoryForm : Form
         // look like the start and end of it. Filling the missing days with nothing puts
         // each bar on the date it belongs to, and the gaps show where the app was off.
         usageChart.Days = FillGaps(days, range);
-        usageChart.EmptyMessage = $"Nothing recorded in the last {range} days.";
+        usageChart.EmptyMessage = requested == AllTime
+            ? "Nothing recorded yet."
+            : $"Nothing recorded in the last {range} days.";
 
         var received = days.Sum(static day => day.BytesReceived);
         var sent = days.Sum(static day => day.BytesSent);
@@ -236,9 +262,17 @@ public partial class HistoryForm : Form
             : TimeZoneInfo.ConvertTime(busiest.Value, _dayZone).ToString("dd MMM");
         busiestDay.Detail = peak > 0 ? ByteFormatter.FormatRate(peak / 86400d, 0) + "/s avg" : string.Empty;
 
+        // "since the first recorded day" rather than "the last N days": the all-time
+        // range has no N, and the date tells the reader when their history began.
         footer.Text = recorded == 0
-            ? $"Nothing recorded in the last {range} days. History is kept for {_retentionDays()} days."
-            : $"Recorded usage for {ScopeName()}, last {range} days. History is kept for {_retentionDays()} days.";
+            ? (requested == AllTime
+                ? $"Nothing recorded yet. History is kept for {_retentionDays()} days."
+                : $"Nothing recorded in the last {range} days. History is kept for {_retentionDays()} days.")
+            : (requested == AllTime
+                ? $"Recorded usage for {ScopeName()}, since "
+                    + TimeZoneInfo.ConvertTime(days[0].PeriodStartUtc, _dayZone).ToString("dd MMM yyyy")
+                    + $". History is kept for {_retentionDays()} days."
+                : $"Recorded usage for {ScopeName()}, last {range} days. History is kept for {_retentionDays()} days.");
 
         usageChart.Invalidate();
     }
@@ -273,8 +307,20 @@ public partial class HistoryForm : Form
     }
 
     /// <summary>Names the scope for a human; the internal total id reads as noise in a sentence.</summary>
-    private string ScopeName() =>
-        _scopeId() == TrafficSnapshot.TotalScopeId ? "all interfaces" : _scopeId();
+    private string ScopeName()
+    {
+        var id = _scopeId();
+
+        if (id == TrafficSnapshot.TotalScopeId)
+        {
+            return "all interfaces";
+        }
+
+        // A specific adapter is named the way the picker names it ("Wi-Fi"), not by the
+        // GUID the monitor knows it by: an identifier in a sentence a person reads is
+        // noise. Without a resolver the id is still the honest fallback.
+        return _resolveScopeName?.Invoke(id) ?? id;
+    }
 
     private void OnRangeChanged(object? sender, EventArgs e) => Reload();
 

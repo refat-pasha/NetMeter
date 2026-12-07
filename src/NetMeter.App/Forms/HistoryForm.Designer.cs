@@ -111,13 +111,17 @@ public partial class HistoryForm : Form
         //
         this.rangeSelector.Location = new Point(Theme.Px(76), Theme.Px(7));
         this.rangeSelector.Name = "rangeSelector";
-        this.rangeSelector.Size = new Size(Theme.Px(186), Theme.Px(24));
+        this.rangeSelector.Size = new Size(Theme.Px(248), Theme.Px(24));
         this.rangeSelector.TabIndex = 1;
         this.rangeSelector.Options =
         [
             new SegmentedSelector.Option("7 days", 7),
             new SegmentedSelector.Option("30 days", 30),
             new SegmentedSelector.Option("90 days", 90),
+            // Value 0 is the sentinel for "everything ever recorded": the span is not a
+            // count of days but whatever the history holds, from the first retained day
+            // to today.
+            new SegmentedSelector.Option("All time", 0),
         ];
         this.rangeSelector.SelectionChanged += new EventHandler(this.OnRangeChanged);
 

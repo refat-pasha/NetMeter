@@ -98,7 +98,7 @@ that only half the tools on a machine can read, for sharpness nobody would notic
 | **Connection picker** | One card naming the adapter being watched; click to switch connection. The dropdown is offered only when there is more than one adapter to choose between |
 | **Traffic graph** | Scrolling download/upload trace with an auto-scaled axis |
 | **Daily totals** | Downloaded, uploaded and peak speed for the day, from stored history |
-| **History window** | Day-by-day bars over 7, 30 or 90 days, with totals, daily average and busiest day |
+| **History window** | Day-by-day bars over 7, 30 or 90 days — or all time, from the first day history was kept — with totals, daily average and busiest day |
 | **Download limits** | Optional daily and monthly allowances, warned about when passed. A "day" is your calendar day — the allowance and the "Downloaded today" card run from local midnight, not UTC midnight |
 | **Tray icon** | Live arrows in the notification area, rebuilt as rates change |
 | **History** | Per-minute buckets in SQLite, pruned on a configurable retention |
@@ -119,7 +119,7 @@ NetMeter/
 │   └── NetMeter.App/       WinForms front end: gauges, graph, tray, settings
 └── tests/
     ├── NetMeter.Core.Tests/  127 tests: formatting, rates, monitor, settings
-    └── NetMeter.App.Tests/    173 tests: forms build, layout at every scale, settings, Win32
+    └── NetMeter.App.Tests/    176 tests: forms build, layout at every scale, settings, Win32
 ```
 
 The layering follows the Clean Architecture style used by the other projects in this
@@ -219,6 +219,12 @@ as filled rectangles rather than a pen: GDI+ centres a pen on its path, so a one
 at the window's outer boundary lands half off the surface and comes out as a half-strength
 smear.
 
+**"All time" is as far back as the history goes.** The History window's fourth range is
+not a fixed span: it queries from the beginning of recorded history, so the chart runs
+from the first retained day to today and the footer names the date your history began.
+It is bounded by the retention setting — days older than "Keep history" are pruned, so
+raise that setting in Settings to keep the tail the all-time view walks back through.
+
 **The connection dropdown is a window of the app's own — and only appears when there
 is a choice to make.** The picker lists network *adapters* (cards), not Wi-Fi networks:
 SSIDs are what the operating system connects the card to, while this app measures the
@@ -245,7 +251,7 @@ still listed, because that is a real connection.
 ## Verifying it
 
 ```powershell
-dotnet test            # 300 tests
+dotnet test            # 303 tests
 ```
 
 The App tests run on a dedicated STA thread (`StaRunner`), because WinForms controls must be
